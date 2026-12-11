@@ -19,7 +19,7 @@ describe('NOVA MARKET frontend', () => {
     render(<App />);
     expect(screen.getByRole('heading', { name: /bienvenido de nuevo/i })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/usuario o correo/i), { target: { value: 'admin' } });
-    fireEvent.change(screen.getByLabelText(/contraseña/i), { target: { value: 'Incorrecta1!' } });
+    fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'Incorrecta1!' } });
     fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
     expect(await screen.findByText('Usuario o contraseña incorrectos.')).toBeInTheDocument();
   });
@@ -36,6 +36,56 @@ describe('NOVA MARKET frontend', () => {
     }));
     render(<App />);
     expect(await screen.findByRole('heading', { name: /acceso no autorizado/i })).toBeInTheDocument();
+  });
+
+  it('autentica contra el API, persiste la sesión, muestra carga y lleva al administrador al dashboard', async () => {
+    const user = {
+      id_usuario: 99, nombre: 'Administración', apellido: 'Demo', correo: 'admin123@gmail.com',
+      usuario: 'admin123', rol: 'ADMINISTRADOR', estado: 'ACTIVO',
+    };
+    let resolveLogin;
+    const fetchMock = vi.fn((url, options) => {
+      if (String(url).endsWith('/auth/login')) {
+        expect(JSON.parse(options.body)).toEqual({ login: 'admin123@gmail.com', password: 'DemoLoginTest123!' });
+        return new Promise((resolve) => { resolveLogin = resolve; });
+      }
+      if (String(url).endsWith('/dashboard/resumen')) {
+        return json({ salesToday: 0, transactions: 0, openCashRegisters: 0, activeAlerts: 0, salesByHour: [], recentActivity: [] });
+      }
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/usuario o correo/i), { target: { value: ' admin123@gmail.com ' } });
+    fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'DemoLoginTest123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /mostrar contraseña/i }));
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByRole('button', { name: /ocultar contraseña/i }));
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute('type', 'password');
+
+    fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
+    expect(await screen.findByText(/verificando acceso/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /verificando acceso/i })).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveLogin({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ success: true, data: { token: 'signed-admin-token', user }, message: 'ok' }),
+    });
+
+    expect(await screen.findByRole('heading', { name: /panel de operaciones/i })).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem('nova-session'))).toEqual({ token: 'signed-admin-token', user });
+  });
+
+  it('valida campos vacíos sin enviar credenciales al API', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/usuario o correo y tu contraseña/i);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('carga POS desde API y deja integraciones financieras deshabilitadas', async () => {

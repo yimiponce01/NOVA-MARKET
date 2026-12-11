@@ -1,0 +1,53 @@
+classDiagram
+    direction TB
+
+    class AdminService {
+        <<module>>
+        +report(type, filters, userId, queryExecutor = query)
+    }
+
+    class reportStrategies {
+        <<constant: Map>>
+    }
+
+    class ReportStrategy {
+        <<JavaScript base class>>
+        +type
+        +constructor(type)
+        +generate(_filters, _queryExecutor)
+    }
+
+    class SalesReportStrategy {
+        +constructor()
+        +generate(filters, queryExecutor)
+    }
+    class ProductsReportStrategy {
+        +constructor()
+        +generate(_filters, queryExecutor)
+    }
+    class InventoryReportStrategy {
+        +constructor()
+        +generate(_filters, queryExecutor)
+    }
+    class CashReportStrategy {
+        +constructor()
+        +generate(filters, queryExecutor)
+    }
+
+    AdminService ..> reportStrategies : busca por type
+    reportStrategies ..> SalesReportStrategy : valor para ventas
+    reportStrategies ..> ProductsReportStrategy : valor para productos
+    reportStrategies ..> InventoryReportStrategy : valor para inventario
+    reportStrategies ..> CashReportStrategy : valor para caja
+    SalesReportStrategy --|> ReportStrategy
+    ProductsReportStrategy --|> ReportStrategy
+    InventoryReportStrategy --|> ReportStrategy
+    CashReportStrategy --|> ReportStrategy
+
+    note for AdminService "Módulo JavaScript de funciones exportadas; no es una instancia de clase. report(type, filters, userId, queryExecutor = query) obtiene la estrategia, llama generate(filters, queryExecutor), y usa ese mismo ejecutor para INSERT INTO reporte. query es la función importada de config/database.js usada como valor predeterminado."
+    note for reportStrategies "Constante module-scoped Map<string, ReportStrategy>; contiene las instancias concretas listadas. No es una clase."
+    note for ReportStrategy "Clase base JavaScript convencional. Define type y un generate que lanza Error si no se sobrescribe; no es interfaz ni clase abstracta formal."
+    note for SalesReportStrategy "generate(filters, queryExecutor) recibe la función ejecutora."
+    note for ProductsReportStrategy "generate(_filters, queryExecutor) recibe la función ejecutora."
+    note for InventoryReportStrategy "generate(_filters, queryExecutor) recibe la función ejecutora."
+    note for CashReportStrategy "generate(filters, queryExecutor) recibe la función ejecutora."

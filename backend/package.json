@@ -10,6 +10,7 @@
     "migrate": "node scripts/migrate.js",
     "seed": "node scripts/seed.js",
     "seed:demo": "node scripts/seed-demo.js",
+    "seed:login-demo": "node scripts/seed-login-demo.js",
     "test": "node --test --test-concurrency=1",
     "test:smoke": "node scripts/smoke.js"
   },

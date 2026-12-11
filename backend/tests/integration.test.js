@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import jwt from 'jsonwebtoken';
 import { newDb } from 'pg-mem';
 import request from 'supertest';
 
@@ -9,6 +10,7 @@ let pool;
 let tokens;
 let ids;
 let seedDatabase;
+let seedLoginDemoUser;
 const demoPassword = String.fromCharCode(121, 105, 109, 105, 49, 50, 51);
 
 before(async () => {
@@ -24,7 +26,7 @@ before(async () => {
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
   const database = await import('../src/config/database.js');
   database.setPool(pool);
-  ({ seedDatabase } = await import('../src/services/seed.service.js'));
+  ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
   app = (await import('../src/app.js')).default;
 
@@ -98,6 +100,65 @@ test('seed no crea la cuenta demo en producción', async () => {
   assert.equal((await pool.query('SELECT count(*)::int AS total FROM usuario WHERE usuario=$1', ['yimi'])).rows[0].total, 0);
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
   assert.equal((await pool.query('SELECT count(*)::int AS total FROM usuario WHERE usuario=$1', ['yimi'])).rows[0].total, 1);
+});
+
+test('cuenta login demo se crea y repara solo por correo con hash, JWT y rol administrador', async () => {
+  const password = 'DemoLoginTest123!';
+  await assert.rejects(seedLoginDemoUser(pool, { password, nodeEnv: 'Production' }), /deshabilitada en producción/);
+  const cashierRoleForCollision = (await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'")).rows[0].id_rol;
+  await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash)
+    VALUES ($1,'Otra','Cuenta','other-user@example.test','admin123','keep-this-hash')`, [cashierRoleForCollision]);
+  await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash)
+    VALUES ((SELECT id_rol FROM rol WHERE nombre='ADMINISTRADOR'),'Cuenta','Anterior','admin123@gmail.com','old-admin-demo','keep-target-hash')`);
+  await assert.rejects(seedLoginDemoUser(pool, { password, nodeEnv: 'test' }), /correo o usuario está asociado a otra cuenta/);
+  const collisionUsers = await pool.query(`SELECT correo,usuario,contrasena_hash FROM usuario
+    WHERE correo IN ('other-user@example.test','admin123@gmail.com') ORDER BY correo`);
+  assert.deepEqual(collisionUsers.rows.map(({ correo,usuario,contrasena_hash }) => [correo,usuario,contrasena_hash]), [
+    ['admin123@gmail.com','old-admin-demo','keep-target-hash'],
+    ['other-user@example.test','admin123','keep-this-hash'],
+  ]);
+  await pool.query("DELETE FROM usuario WHERE correo IN ('other-user@example.test','admin123@gmail.com')");
+
+  const created = await seedLoginDemoUser(pool, { password, nodeEnv: 'test' });
+  assert.equal(created.action, 'created');
+  assert.equal(created.email, 'admin123@gmail.com');
+
+  const stored = await pool.query(`SELECT u.id_usuario,u.id_rol,u.correo,u.usuario,u.estado,u.contrasena_hash,r.nombre AS rol
+    FROM usuario u JOIN rol r ON r.id_rol=u.id_rol WHERE u.correo=$1`, ['admin123@gmail.com']);
+  assert.equal(stored.rowCount, 1);
+  assert.equal(stored.rows[0].usuario, 'admin123');
+  assert.equal(stored.rows[0].rol, 'ADMINISTRADOR');
+  assert.equal(stored.rows[0].estado, 'ACTIVO');
+  assert.notEqual(stored.rows[0].contrasena_hash, password);
+  assert.match(stored.rows[0].contrasena_hash, /^\$2[aby]\$/);
+
+  const login = await request(app).post('/api/auth/login').send({ login: 'admin123@gmail.com', password });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.data.user.correo, 'admin123@gmail.com');
+  assert.equal(login.body.data.user.rol, 'ADMINISTRADOR');
+  assert.equal(Object.hasOwn(login.body.data.user, 'contrasena_hash'), false);
+  const claims = jwt.verify(login.body.data.token, process.env.JWT_SECRET);
+  assert.equal(claims.sub, stored.rows[0].id_usuario);
+  assert.equal(claims.role, 'ADMINISTRADOR');
+  const profile = await request(app).get('/api/auth/me').set(auth(login.body.data.token));
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.data.rol, 'ADMINISTRADOR');
+  assert.equal((await request(app).get('/api/usuarios').set(auth(login.body.data.token))).status, 200);
+
+  const wrongPassword = await request(app).post('/api/auth/login').send({ login: 'admin123@gmail.com', password: 'WrongDemoPass123!' });
+  assert.equal(wrongPassword.status, 401);
+  assert.equal(wrongPassword.body.code, 'INVALID_CREDENTIALS');
+  const missingEmail = await request(app).post('/api/auth/login').send({ login: 'missing@example.test', password });
+  assert.equal(missingEmail.status, 401);
+  assert.equal(missingEmail.body.code, 'INVALID_CREDENTIALS');
+  const emptyFields = await request(app).post('/api/auth/login').send({ login: '', password: '' });
+  assert.equal(emptyFields.status, 422);
+
+  const updated = await seedLoginDemoUser(pool, { password: 'UpdatedDemoTest123!', nodeEnv: 'test' });
+  assert.equal(updated.action, 'updated');
+  assert.equal(updated.id, created.id);
+  assert.equal((await pool.query('SELECT id_usuario FROM usuario WHERE correo=$1', ['admin123@gmail.com'])).rowCount, 1);
+
 });
 
 test('alta de usuario persiste bcrypt en PostgreSQL y permite iniciar sesión', async () => {
