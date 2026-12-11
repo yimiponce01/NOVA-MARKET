@@ -1,6 +1,0 @@
-test_id,entrada,esperado,observado,estado,evidencia
-TC-S25-01,"NODE_ENV=development, PAYMENT_DRIVER=mock, JWT_SECRET válido, DB_PASSWORD local","Configuración cargada; driver mock seleccionado",Config válida y nodeEnv=development/paymentDriver=mock,PASS,"backend/tests/domain-maintainability.test.js (S25) + node --test"
-TC-S25-02,"DB_PORT o DB_POOL_MAX fuera de rango / JWT_SECRET corto","Rechazo inmediato con mensaje claro","loadAppConfig/assertConfigSecrets lanzan Error por rango/secret inválido",PASS,"Revisión de parseIntInRange/assertConfigSecrets en app-config.js"
-TC-S25-03,"NODE_ENV=production, LOG_LEVEL=DEBUG","Rechazo por política de ambiente",Error: LOG_LEVEL=DEBUG no está permitido en producción.,PASS,"backend/tests/domain-maintainability.test.js (S25)"
-TC-S25-04,"NODE_ENV=test, PAYMENT_DRIVER=gateway (proveedor externo real)","Rechazo: test no permite proveedores reales","Error: En test no se permiten proveedores externos reales (gateway / sunat_prod).",PASS,"backend/tests/domain-maintainability.test.js (S25)"
-TC-S25-05,"Resumen de configuración para arranque/log","No exponer secretos; solo flags hasJwtSecret/hasPaymentGatewayToken","getSafeConfigSummary retorna indicadores booleanos y datos no sensibles",PASS,"backend/src/config/app-config.js getSafeConfigSummary(); backend/src/server.js"
