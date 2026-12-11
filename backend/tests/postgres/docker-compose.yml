@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nova-market-reports-pg-test-db
+    restart: "no"
+    environment:
+      POSTGRES_DB: nova_market_test
+      POSTGRES_USER: nova_market_test_user
+      POSTGRES_PASSWORD: ${POSTGRES_TEST_PASSWORD:?Create the test-only .env.test file first}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - nova_market_reports_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  nova_market_reports_test_data:
+    name: nova-market-reports-pg-test-data

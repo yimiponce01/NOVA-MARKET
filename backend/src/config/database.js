@@ -5,18 +5,31 @@ let pool;
 
 export function getPool() {
   if (!pool) {
+    const poolConfig = {
+      max: env.dbPoolMax ?? 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+    };
+
     if (env.databaseUrl) {
-      pool = new pg.Pool({ connectionString: env.databaseUrl });
+      poolConfig.connectionString = env.databaseUrl;
+
+      if (env.databaseSsl) {
+        poolConfig.ssl = {
+          rejectUnauthorized: false,
+        };
+      }
     } else {
-      pool = new pg.Pool({
-        host: env.dbHost,
-        port: env.dbPort,
-        database: env.dbName,
-        user: env.dbUser,
-        password: env.dbPassword,
-      });
+      poolConfig.host = env.dbHost;
+      poolConfig.port = env.dbPort;
+      poolConfig.database = env.dbName;
+      poolConfig.user = env.dbUser;
+      poolConfig.password = env.dbPassword;
     }
+
+    pool = new pg.Pool(poolConfig);
   }
+
   return pool;
 }
 
@@ -30,6 +43,7 @@ export function query(text, params = []) {
 
 export async function transaction(work) {
   const client = await getPool().connect();
+
   try {
     await client.query('BEGIN');
     const result = await work(client);

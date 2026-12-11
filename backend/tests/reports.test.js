@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { report } from '../src/services/admin.service.js';
+import { SalesReportStrategy } from '../src/services/reports/sales-report.strategy.js';
+import { ProductsReportStrategy } from '../src/services/reports/products-report.strategy.js';
+import { InventoryReportStrategy } from '../src/services/reports/inventory-report.strategy.js';
+import { CashReportStrategy } from '../src/services/reports/cash-report.strategy.js';
+
+const strategies = [
+  new SalesReportStrategy(),
+  new ProductsReportStrategy(),
+  new InventoryReportStrategy(),
+  new CashReportStrategy(),
+];
+
+test('cada estrategia declara un tipo y ejecuta únicamente su propia consulta', async () => {
+  const expectedTables = ['FROM venta v', 'FROM producto p', 'FROM inventario i', 'FROM cierre_caja cc'];
+  for (const [index, strategy] of strategies.entries()) {
+    let calls = 0;
+    let sql = '';
+    const rows = [{ reportType: strategy.type }];
+    const result = await strategy.generate({}, async (query) => {
+      calls += 1;
+      sql = query;
+      return { rows };
+    });
+    assert.equal(strategy.type, ['ventas', 'productos', 'inventario', 'caja'][index]);
+    assert.equal(calls, 1);
+    assert.match(sql, new RegExp(expectedTables[index]));
+    assert.deepEqual(result, rows);
+  }
+});
+
+test('estrategias de ventas y caja preservan filtros de fecha y el día final inclusivo', async () => {
+  for (const strategy of [strategies[0], strategies[3]]) {
+    let captured;
+    await strategy.generate({ from: '2026-01-02', to: '2026-01-09' }, async (sql, params) => {
+      captured = { sql, params };
+      return { rows: [] };
+    });
+    assert.deepEqual(captured.params, ['2026-01-02', '2026-01-09']);
+    assert.match(captured.sql, />= \$1::date/);
+    assert.match(captured.sql, /< \(\$2::date \+ INTERVAL '1 day'\)/);
+  }
+});
+
+test('servicio despacha por registro, registra historial y conserva el contrato de respuesta', async () => {
+  const calls = [];
+  const rows = [{ date: '2026-01-01', transactions: 2, units: 3, total: 12 }];
+  const executor = async (sql, params) => {
+    calls.push({ sql, params });
+    return calls.length === 1 ? { rows } : { rows: [] };
+  };
+
+  const result = await report('ventas', { from: '2026-01-01' }, 42, executor);
+
+  assert.deepEqual(Object.keys(result).sort(), ['generatedAt', 'rows', 'type']);
+  assert.equal(result.type, 'ventas');
+  assert.equal(Number.isNaN(Date.parse(result.generatedAt)), false);
+  assert.deepEqual(result.rows, rows);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].sql, /INSERT INTO reporte/);
+  assert.deepEqual(calls[1].params, [42, 'Reporte de ventas', 'VENTAS', 'Registros generados: 1']);
+});
+
+test('tipo desconocido devuelve REPORT_NOT_FOUND sin ejecutar consultas ni registrar historial', async () => {
+  let calls = 0;
+  await assert.rejects(
+    report('desconocido', {}, 42, async () => { calls += 1; return { rows: [] }; }),
+    (error) => error.status === 404 && error.code === 'REPORT_NOT_FOUND',
+  );
+  assert.equal(calls, 0);
+});
+
+test('error de la consulta de estrategia se propaga y no genera historial', async () => {
+  const failure = new Error('database unavailable');
+  let calls = 0;
+  await assert.rejects(
+    report('inventario', {}, 42, async () => { calls += 1; throw failure; }),
+    (error) => error === failure,
+  );
+  assert.equal(calls, 1);
+});
+
+test('error al registrar historial se propaga y no devuelve un reporte exitoso', async () => {
+  const failure = new Error('history insert failed');
+  let calls = 0;
+  await assert.rejects(
+    report('productos', {}, 42, async () => {
+      calls += 1;
+      if (calls === 1) return { rows: [{ id: 1, product: 'Producto', units: 1, total: 2 }] };
+      throw failure;
+    }),
+    (error) => error === failure,
+  );
+  assert.equal(calls, 2);
+});

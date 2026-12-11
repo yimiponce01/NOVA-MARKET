@@ -6,6 +6,17 @@ import { env } from '../config/env.js';
 import { query, transaction } from '../config/database.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
+import { SalesReportStrategy } from './reports/sales-report.strategy.js';
+import { ProductsReportStrategy } from './reports/products-report.strategy.js';
+import { InventoryReportStrategy } from './reports/inventory-report.strategy.js';
+import { CashReportStrategy } from './reports/cash-report.strategy.js';
+
+const reportStrategies = new Map([
+  ['ventas', new SalesReportStrategy()],
+  ['productos', new ProductsReportStrategy()],
+  ['inventario', new InventoryReportStrategy()],
+  ['caja', new CashReportStrategy()],
+]);
 
 export async function listUsers() {
   const result = await query(`SELECT u.id_usuario AS id,u.nombre AS name,u.apellido AS surname,u.dni,u.correo AS email,
@@ -79,75 +90,15 @@ export async function listAudit(filters) {
   return result.rows;
 }
 
-export async function report(type, filters, userId) {
-  let rows;
-  if (type === 'ventas') {
-    const params = [];
-    const salesWhere = [`v.estado='PAGADA'`];
-    if (filters.from) {
-      params.push(filters.from);
-      salesWhere.push(`v.fecha_hora >= $${params.length}::date`);
-    }
-    if (filters.to) {
-      params.push(filters.to);
-      salesWhere.push(`v.fecha_hora < ($${params.length}::date + INTERVAL '1 day')`);
-    }
-    rows = (await query(`WITH ventas_dia AS (
-        SELECT v.fecha_hora::date AS date,COUNT(*)::int AS transactions,SUM(v.total) AS total
-        FROM venta v WHERE ${salesWhere.join(' AND ')}
-        GROUP BY v.fecha_hora::date
-      ), unidades_dia AS (
-        SELECT v.fecha_hora::date AS date,SUM(d.cantidad)::int AS units
-        FROM venta v JOIN detalle_venta d ON d.id_venta=v.id_venta
-        WHERE ${salesWhere.join(' AND ')}
-        GROUP BY v.fecha_hora::date
-      )
-      SELECT vd.date,vd.transactions,COALESCE(ud.units,0) AS units,vd.total
-      FROM ventas_dia vd LEFT JOIN unidades_dia ud ON ud.date=vd.date ORDER BY vd.date`,
-    params)).rows;
-  } else if (type === 'productos') {
-    rows = (await query(`SELECT p.id_producto AS id,p.nombre AS product,
-      COALESCE(SUM(CASE WHEN v.estado='PAGADA' THEN d.cantidad ELSE 0 END),0)::int AS units,
-      COALESCE(SUM(CASE WHEN v.estado='PAGADA' THEN d.subtotal ELSE 0 END),0) AS total
-      FROM producto p LEFT JOIN detalle_venta d ON d.id_producto=p.id_producto
-      LEFT JOIN venta v ON v.id_venta=d.id_venta AND v.estado='PAGADA'
-      GROUP BY p.id_producto ORDER BY units DESC`)).rows;
-  } else if (type === 'inventario') {
-    rows = (await query(`SELECT p.nombre AS product,c.nombre AS category,i.stock_actual AS stock,
-      i.stock_minimo AS "minimumStock",p.precio_venta AS price,(i.stock_actual*p.precio_venta) AS value
-      FROM inventario i JOIN producto p ON p.id_producto=i.id_producto JOIN categoria c ON c.id_categoria=p.id_categoria
-      ORDER BY p.nombre`)).rows;
-  } else if (type === 'caja') {
-    const params = [];
-    const where = ['1=1'];
-    if (filters.from) { params.push(filters.from); where.push(`cc.fecha_apertura >= $${params.length}::date`); }
-    if (filters.to) { params.push(filters.to); where.push(`cc.fecha_apertura < ($${params.length}::date + INTERVAL '1 day')`); }
-    rows = (await query(`SELECT cc.id_cierre AS id,c.codigo AS "cashRegister",u.usuario AS cashier,
-      cc.fecha_apertura AS "openedAt",cc.fecha_cierre AS "closedAt",cc.monto_inicial AS "initialAmount",
-      cc.monto_esperado AS "expectedAmount",cc.monto_final AS "countedAmount",cc.diferencia,
-      COALESCE(pagos.efectivo,0) AS "cashPayments",COALESCE(pagos.tarjeta,0) AS "cardPayments",
-      COALESCE(pagos.yape,0) AS "yapePayments",COALESCE(pagos.plin,0) AS "plinPayments"
-      FROM cierre_caja cc JOIN caja c ON c.id_caja=cc.id_caja JOIN usuario u ON u.id_usuario=cc.id_usuario
-      LEFT JOIN (
-        SELECT cc2.id_cierre,
-          SUM(CASE WHEN p.metodo_pago='EFECTIVO' THEN p.monto ELSE 0 END) AS efectivo,
-          SUM(CASE WHEN p.metodo_pago='TARJETA' THEN p.monto ELSE 0 END) AS tarjeta,
-          SUM(CASE WHEN p.metodo_pago='YAPE' THEN p.monto ELSE 0 END) AS yape,
-          SUM(CASE WHEN p.metodo_pago='PLIN' THEN p.monto ELSE 0 END) AS plin
-        FROM cierre_caja cc2
-        JOIN venta v ON v.id_caja=cc2.id_caja AND v.id_usuario=cc2.id_usuario
-          AND v.fecha_hora >= cc2.fecha_apertura AND (cc2.fecha_cierre IS NULL OR v.fecha_hora <= cc2.fecha_cierre)
-          AND v.estado='PAGADA'
-        JOIN pago p ON p.id_venta=v.id_venta AND p.estado='APROBADO'
-        GROUP BY cc2.id_cierre
-      ) pagos ON pagos.id_cierre=cc.id_cierre
-      WHERE ${where.join(' AND ')} ORDER BY cc.fecha_apertura DESC`, params)).rows;
-  } else throw new AppError('Tipo de reporte no válido.', 404, 'REPORT_NOT_FOUND');
-  await query(`INSERT INTO reporte(id_usuario,nombre,tipo,descripcion) VALUES ($1,$2,$3,$4)`,
+export async function report(type, filters, userId, queryExecutor = query) {
+  const strategy = reportStrategies.get(type);
+  if (!strategy) throw new AppError('Tipo de reporte no válido.', 404, 'REPORT_NOT_FOUND');
+
+  const rows = await strategy.generate(filters, queryExecutor);
+  await queryExecutor(`INSERT INTO reporte(id_usuario,nombre,tipo,descripcion) VALUES ($1,$2,$3,$4)`,
     [userId, `Reporte de ${type}`, type.toUpperCase(), `Registros generados: ${rows.length}`]);
   return { type, generatedAt: new Date().toISOString(), rows };
 }
-
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], ...options });

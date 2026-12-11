@@ -245,9 +245,13 @@ test('factura exige RUC y respaldo no finge integración', async () => {
   assert.equal(backup.body.code, 'INTEGRATION_NOT_CONFIGURED');
   const report = await request(app).get('/api/reportes/inventario').set(auth(tokens.admin));
   assert.equal(report.status, 200);
+  assert.equal(report.body.success, true);
+  assert.equal(report.body.data.type, 'inventario');
+  assert.ok(report.body.data.generatedAt);
   assert.ok(report.body.data.rows.length > 0);
   const salesReport = await request(app).get('/api/reportes/ventas').set(auth(tokens.admin));
   assert.equal(salesReport.status, 200);
+  assert.equal(salesReport.body.data.type, 'ventas');
   assert.equal(salesReport.body.data.rows[0].transactions, 1);
   assert.equal(Number(salesReport.body.data.rows[0].total), 24.9);
 
@@ -257,13 +261,33 @@ test('factura exige RUC y respaldo no finge integración', async () => {
   await pool.query(`INSERT INTO detalle_venta(id_venta,id_producto,cantidad,precio_unitario,subtotal)
     VALUES ($1,$2,5,24.9,124.5)`, [draft.rows[0].id_venta, ids.rice]);
   const productReport = await request(app).get('/api/reportes/productos').set(auth(tokens.admin));
+  assert.equal(productReport.body.data.type, 'productos');
   const rice = productReport.body.data.rows.find((row) => row.id === ids.rice);
   assert.equal(rice.units, 1);
   assert.equal(Number(rice.total), 24.9);
+  assert.deepEqual(productReport.body.data.rows.map((row) => row.units), [...productReport.body.data.rows.map((row) => row.units)].sort((a, b) => b - a));
   const cashReport = await request(app).get('/api/reportes/caja').set(auth(tokens.admin));
   assert.equal(cashReport.status, 200);
+  assert.equal(cashReport.body.data.type, 'caja');
   assert.equal(Number(cashReport.body.data.rows[0].cashPayments), 24.9);
   assert.equal(Number(cashReport.body.data.rows[0].cardPayments), 0);
+
+  const adminId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='admin'")).rows[0].id_usuario;
+  const history = await pool.query('SELECT id_usuario,tipo,nombre,descripcion FROM reporte ORDER BY id_reporte');
+  assert.equal(history.rowCount, 4);
+  assert.ok(history.rows.every((entry) => entry.id_usuario === adminId));
+  assert.deepEqual(history.rows.map((entry) => entry.tipo), ['INVENTARIO', 'VENTAS', 'PRODUCTOS', 'CAJA']);
+  assert.deepEqual(history.rows.map((entry) => entry.nombre), ['Reporte de inventario', 'Reporte de ventas', 'Reporte de productos', 'Reporte de caja']);
+  assert.ok(history.rows.every((entry) => /^Registros generados: \d+$/.test(entry.descripcion)));
+
+  const historyCount = history.rowCount;
+  const unknown = await request(app).get('/api/reportes/no-existe').set(auth(tokens.admin));
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.body.code, 'REPORT_NOT_FOUND');
+  assert.equal((await pool.query('SELECT id_reporte FROM reporte')).rowCount, historyCount);
+  const forbiddenReport = await request(app).get('/api/reportes/ventas').set(auth(tokens.cashier));
+  assert.equal(forbiddenReport.status, 403);
+  assert.equal(forbiddenReport.body.code, 'FORBIDDEN');
 });
 
 test('auditoría contiene operaciones críticas ejecutadas', async () => {
