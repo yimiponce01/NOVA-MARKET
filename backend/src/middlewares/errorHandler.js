@@ -5,7 +5,7 @@ export function errorHandler(error, _req, res, _next) {
     success: false,
     data: null,
     message: status === 500 ? 'Error interno del servidor.' : error.message,
-    code: error.code || 'INTERNAL_ERROR',
-    ...(error.details ? { details: error.details } : {}),
+    code: status === 500 ? 'INTERNAL_ERROR' : error.code || 'INTERNAL_ERROR',
+    ...(status !== 500 && error.details ? { details: error.details } : {}),
   });
 }

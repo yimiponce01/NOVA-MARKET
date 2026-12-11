@@ -1,0 +1,190 @@
+﻿Fecha y hora: 2026-12-10 23:42:18 -05:00
+Comando exacto: $env:PATH="<temporary Node.js 22.24.0>;$env:PATH"; $env:DOTENV_CONFIG_PATH='C:\__s29_dotenv_disabled__'; Set-Location backend; node --test --test-concurrency=1 tests/producto.s29.test.js
+Node: v22.24.0
+Commit: b4880dd
+Cambios sin confirmar (git status --short):
+?? backend/tests/producto.s29.test.js
+?? docs/s29/
+--- Salida completa ---
+TAP version 13
+# Subtest: TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría
+ok 1 - TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría
+  ---
+  duration_ms: 1670.2045
+  type: 'test'
+  ...
+# Subtest: TC-02 nombre ausente, vacío o en blanco devuelve 422 sin persistir
+ok 2 - TC-02 nombre ausente, vacío o en blanco devuelve 422 sin persistir
+  ---
+  duration_ms: 24.0577
+  type: 'test'
+  ...
+# Subtest: TC-03 nombre que supera el máximo devuelve 422 sin persistir
+ok 3 - TC-03 nombre que supera el máximo devuelve 422 sin persistir
+  ---
+  duration_ms: 8.75
+  type: 'test'
+  ...
+# Subtest: TC-04 descripción que supera el máximo devuelve 422 sin persistir
+ok 4 - TC-04 descripción que supera el máximo devuelve 422 sin persistir
+  ---
+  duration_ms: 6.6558
+  type: 'test'
+  ...
+# QueryError: insert or update on table "categoria" violates foreign key constraint on table "producto_id_categoria_fk"
+# 🐜 This seems to be an execution error, which means that your request syntax seems okay,
+#     but the resulting statement cannot be executed → Probably not a pg-mem error.
+# *️⃣ Failed SQL statement: INSERT INTO producto(id_categoria,codigo_barra,nombre,descripcion,precio_venta,stock_minimo,estado)
+#         VALUES ('2147483647','S29-mxii1wtk-ycz','Producto Sesión 29','Producto de prueba','12.5','2','ACTIVO') RETURNING *;
+# 👉 You can file an issue at https://github.com/oguimbal/pg-mem along with a way to reproduce this error (if you can), and  the stacktrace:
+#     at C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:10660:23
+#     at Object.before (C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:6452:25)
+#     at MemoryTable.doInsert (C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:6365:20)
+#     at Insert.performMutation (C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:9740:44)
+#     at Insert._doExecuteOnce (C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:4553:29)
+#     at Insert.enumerate (C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:4561:29)
+#     at enumerate.next (<anonymous>)
+#     at SelectExec.execute (C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:3202:41)
+#     at C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:5902:42
+#     at pushExecutionCtx (C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\node_modules\\.pnpm\\pg-mem@3.0.14\\node_modules\\pg-mem\\index.js:481:16) {
+#   data: {
+#     error: 'insert or update on table "categoria" violates foreign key constraint on table "producto_id_categoria_fk"',
+#     code: undefined
+#   },
+#   code: undefined,
+#   location: { start: 0, end: 0 },
+#   [Symbol(errorDetailsIncluded)]: true
+# }
+# Subtest: TC-05 categoría inexistente o inválida devuelve 422 sin persistir
+not ok 5 - TC-05 categoría inexistente o inválida devuelve 422 sin persistir
+  ---
+  duration_ms: 15.8715
+  type: 'test'
+  location: 'C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\tests\\producto.s29.test.js:120:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    500 !== 422
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 422
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/Franco%20Andre/OneDrive/Arquitectura/DDS/NOVA-MARKET/backend/tests/producto.s29.test.js:126:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: TC-06 una falla de persistencia responde 500 genérico sin filtrar detalles internos
+not ok 6 - TC-06 una falla de persistencia responde 500 genérico sin filtrar detalles internos
+  ---
+  duration_ms: 1.7076
+  type: 'test'
+  location: 'C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\tests\\producto.s29.test.js:132:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + 'undefined'
+    - 'function'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'function'
+  actual: 'undefined'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/Franco%20Andre/OneDrive/Arquitectura/DDS/NOVA-MARKET/backend/tests/producto.s29.test.js:134:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: TC-07 la validación de configuración rechaza límites inválidos e incoherentes
+not ok 7 - TC-07 la validación de configuración rechaza límites inválidos e incoherentes
+  ---
+  duration_ms: 1.4485
+  type: 'test'
+  location: 'C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\tests\\producto.s29.test.js:159:1'
+  failureType: 'testCodeFailure'
+  error: "Cannot find module 'C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\src\\config\\product-limits.js' imported from C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\tests\\producto.s29.test.js"
+  code: 'ERR_MODULE_NOT_FOUND'
+  stack: |-
+    finalizeResolution (node:internal/modules/esm/resolve:275:11)
+    moduleResolve (node:internal/modules/esm/resolve:865:10)
+    defaultResolve (node:internal/modules/esm/resolve:989:11)
+    #cachedDefaultResolve (node:internal/modules/esm/loader:747:20)
+    ModuleLoader.resolve (node:internal/modules/esm/loader:724:38)
+    ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:320:38)
+    onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:680:36)
+    TracingChannel.tracePromise (node:diagnostics_channel:350:14)
+    ModuleLoader.import (node:internal/modules/esm/loader:679:21)
+    defaultImportModuleDynamicallyForModule (node:internal/modules/esm/utils:222:31)
+  ...
+# Subtest: Extra A código duplicado responde 409 DUPLICATE_CODE
+ok 8 - Extra A código duplicado responde 409 DUPLICATE_CODE
+  ---
+  duration_ms: 24.0473
+  type: 'test'
+  ...
+# Subtest: Extra B crear producto requiere token y rol autorizado
+ok 9 - Extra B crear producto requiere token y rol autorizado
+  ---
+  duration_ms: 6.9544
+  type: 'test'
+  ...
+# Subtest: Extra C active:false en el alta no crea el producto inactivo
+not ok 10 - Extra C active:false en el alta no crea el producto inactivo
+  ---
+  duration_ms: 18.2165
+  type: 'test'
+  location: 'C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\tests\\producto.s29.test.js:183:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    false !== true
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/Franco%20Andre/OneDrive/Arquitectura/DDS/NOVA-MARKET/backend/tests/producto.s29.test.js:187:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos
+not ok 11 - regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos
+  ---
+  duration_ms: 1.4709
+  type: 'test'
+  location: 'C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\tests\\producto.s29.test.js:192:1'
+  failureType: 'testCodeFailure'
+  error: "Cannot find module 'C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\src\\domain\\product.js' imported from C:\\Users\\Franco Andre\\OneDrive\\Arquitectura\\DDS\\NOVA-MARKET\\backend\\tests\\producto.s29.test.js"
+  code: 'ERR_MODULE_NOT_FOUND'
+  stack: |-
+    finalizeResolution (node:internal/modules/esm/resolve:275:11)
+    moduleResolve (node:internal/modules/esm/resolve:865:10)
+    defaultResolve (node:internal/modules/esm/resolve:989:11)
+    #cachedDefaultResolve (node:internal/modules/esm/loader:747:20)
+    ModuleLoader.resolve (node:internal/modules/esm/loader:724:38)
+    ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:320:38)
+    onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:680:36)
+    TracingChannel.tracePromise (node:diagnostics_channel:350:14)
+    ModuleLoader.import (node:internal/modules/esm/loader:679:21)
+    defaultImportModuleDynamicallyForModule (node:internal/modules/esm/utils:222:31)
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 6
+# fail 5
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2595.3538
+Exit code: 1

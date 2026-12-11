@@ -1,0 +1,90 @@
+﻿Fecha y hora: 2026-12-10 23:40:38 -05:00
+Comando exacto: $env:PATH="<temporary Node.js 22.24.0>;$env:PATH"; $env:DOTENV_CONFIG_PATH='C:\__s29_dotenv_disabled__'; Set-Location backend; node --test --test-concurrency=1
+Node: v22.24.0
+Commit: b4880dd
+Cambios sin confirmar (git status --short):
+?? docs/s29/
+--- Salida completa ---
+TAP version 13
+# Subtest: health usa el contrato uniforme
+ok 1 - health usa el contrato uniforme
+  ---
+  duration_ms: 5591.5383
+  type: 'test'
+  ...
+# Subtest: login rechaza credenciales incorrectas y protege rutas
+ok 2 - login rechaza credenciales incorrectas y protege rutas
+  ---
+  duration_ms: 416.7915
+  type: 'test'
+  ...
+# Subtest: autorización por rol se aplica en backend
+ok 3 - autorización por rol se aplica en backend
+  ---
+  duration_ms: 13.5563
+  type: 'test'
+  ...
+# Subtest: cuenta local yimi se autentica con hash y recibe permisos administrativos
+ok 4 - cuenta local yimi se autentica con hash y recibe permisos administrativos
+  ---
+  duration_ms: 1355.6248
+  type: 'test'
+  ...
+# Subtest: seed no crea la cuenta demo en producción
+ok 5 - seed no crea la cuenta demo en producción
+  ---
+  duration_ms: 1360.1879
+  type: 'test'
+  ...
+# Subtest: alta de usuario persiste bcrypt en PostgreSQL y permite iniciar sesión
+ok 6 - alta de usuario persiste bcrypt en PostgreSQL y permite iniciar sesión
+  ---
+  duration_ms: 927.1165
+  type: 'test'
+  ...
+# Subtest: categorías y productos se crean, relacionan, consultan y actualizan con permisos
+ok 7 - categorías y productos se crean, relacionan, consultan y actualizan con permisos
+  ---
+  duration_ms: 120.1598
+  type: 'test'
+  ...
+# Subtest: flujo completo de apertura, venta, pago, inventario, comprobante y cierre
+ok 8 - flujo completo de apertura, venta, pago, inventario, comprobante y cierre
+  ---
+  duration_ms: 355.8003
+  type: 'test'
+  ...
+# Subtest: movimiento de inventario valida rol y crea alerta de stock
+ok 9 - movimiento de inventario valida rol y crea alerta de stock
+  ---
+  duration_ms: 70.2145
+  type: 'test'
+  ...
+# Subtest: orden de compra conserva detalles y recepción incrementa stock
+ok 10 - orden de compra conserva detalles y recepción incrementa stock
+  ---
+  duration_ms: 123.9142
+  type: 'test'
+  ...
+# Subtest: factura exige RUC y respaldo no finge integración
+ok 11 - factura exige RUC y respaldo no finge integración
+  ---
+  duration_ms: 166.5379
+  type: 'test'
+  ...
+# Subtest: auditoría contiene operaciones críticas ejecutadas
+ok 12 - auditoría contiene operaciones críticas ejecutadas
+  ---
+  duration_ms: 15.2741
+  type: 'test'
+  ...
+1..12
+# tests 12
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 11895.1299
+Exit code: 0

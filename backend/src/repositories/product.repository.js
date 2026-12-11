@@ -1,0 +1,69 @@
+import { transaction } from '../config/database.js';
+import { IProductRepository } from '../interfaces/IProductRepository.js';
+import { AppError } from '../utils/AppError.js';
+import { audit } from '../services/audit.service.js';
+
+export class ProductRepository extends IProductRepository {
+  async createProduct(command, actor) {
+    try {
+      return await transaction(async (db) => {
+        const category = await db.query(
+          'SELECT id_categoria FROM categoria WHERE id_categoria=$1',
+          [command.categoryId],
+        );
+        if (!category.rowCount) {
+          throw new AppError(
+            'La categoría seleccionada no existe.',
+            422,
+            'VALIDATION_ERROR',
+            { fieldErrors: { categoryId: ['La categoría seleccionada no existe.'] } },
+          );
+        }
+
+        const product = await db.query(`INSERT INTO producto
+          (id_categoria,codigo_barra,nombre,descripcion,precio_venta,stock_minimo,estado)
+          VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id_producto`,
+        [
+          command.categoryId,
+          command.code,
+          command.name,
+          command.description || null,
+          command.price,
+          command.minimumStock,
+          command.status,
+        ]);
+        const productId = product.rows[0].id_producto;
+        await db.query(`INSERT INTO inventario
+          (id_producto,stock_actual,stock_minimo,stock_maximo,ubicacion)
+          VALUES ($1,$2,$3,$4,$5)`,
+        [
+          productId,
+          command.initialStock,
+          command.minimumStock,
+          command.maximumStock ?? null,
+          command.location || null,
+        ]);
+        await audit(db, { ...actor, action: 'PRODUCTO_CREADO', description: `Producto ${command.code} creado` });
+
+        const created = await db.query(`SELECT p.*,c.nombre AS categoria,i.stock_actual,
+          i.stock_minimo AS stock_minimo_inventario,i.stock_maximo,i.ubicacion
+          FROM producto p JOIN categoria c ON c.id_categoria=p.id_categoria
+          LEFT JOIN inventario i ON i.id_producto=p.id_producto WHERE p.id_producto=$1`, [productId]);
+        return created.rows[0];
+      });
+    } catch (error) {
+      if (error.code === '23505') {
+        throw new AppError('El código de barras ya está registrado.', 409, 'DUPLICATE_CODE');
+      }
+      if (error.code === '23503') {
+        throw new AppError(
+          'La categoría seleccionada no existe.',
+          422,
+          'VALIDATION_ERROR',
+          { fieldErrors: { categoryId: ['La categoría seleccionada no existe.'] } },
+        );
+      }
+      throw error;
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { assertProductLimits } from './product-limits.js';
 
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -24,4 +25,5 @@ export function assertRuntimeEnv() {
   if (!env.jwtSecret || env.jwtSecret.length < 24) {
     throw new Error('JWT_SECRET es obligatorio y debe tener al menos 24 caracteres.');
   }
+  assertProductLimits();
 }

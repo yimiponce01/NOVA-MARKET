@@ -1,6 +1,8 @@
 import { query, transaction } from '../config/database.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
+import { ProductRepository } from '../repositories/product.repository.js';
+import { INITIAL_PRODUCT_STATUS, getStockStatus, getInitialStock } from '../domain/product.js';
 
 const mapProduct = (row) => ({
   id: row.id_producto,
@@ -14,7 +16,7 @@ const mapProduct = (row) => ({
   minimumStock: Number(row.stock_minimo_inventario ?? row.stock_minimo ?? 0),
   maximumStock: row.stock_maximo == null ? null : Number(row.stock_maximo),
   location: row.ubicacion,
-  status: Number(row.stock_actual) === 0 ? 'AGOTADO' : Number(row.stock_actual) <= Number(row.stock_minimo_inventario) ? 'STOCK_BAJO' : 'DISPONIBLE',
+  status: getStockStatus(Number(row.stock_actual), Number(row.stock_minimo_inventario)),
   active: row.estado === 'ACTIVO',
 });
 
@@ -35,21 +37,23 @@ export async function listProducts({ q = '', category, stockStatus }) {
   return result.rows.map(mapProduct);
 }
 
+export function createCatalogService({ productRepository = new ProductRepository() } = {}) {
+  return {
+    async createProduct(input, actor) {
+      const command = {
+        ...input,
+        initialStock: getInitialStock(input.initialStock),
+        status: INITIAL_PRODUCT_STATUS,
+      };
+      return mapProduct(await productRepository.createProduct(command, actor));
+    },
+  };
+}
+
+const productService = createCatalogService();
+
 export async function createProduct(input, actor) {
-  return transaction(async (db) => {
-    try {
-      const product = await db.query(`INSERT INTO producto(id_categoria,codigo_barra,nombre,descripcion,precio_venta,stock_minimo,estado)
-        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [input.categoryId, input.code, input.name, input.description || null, input.price, input.minimumStock, input.active === false ? 'INACTIVO' : 'ACTIVO']);
-      await db.query(`INSERT INTO inventario(id_producto,stock_actual,stock_minimo,stock_maximo,ubicacion)
-        VALUES ($1,$2,$3,$4,$5)`, [product.rows[0].id_producto, input.initialStock || 0, input.minimumStock, input.maximumStock || null, input.location || null]);
-      await audit(db, { ...actor, action: 'PRODUCTO_CREADO', description: `Producto ${input.code} creado` });
-      return (await listProductById(db, product.rows[0].id_producto));
-    } catch (error) {
-      if (error.code === '23505') throw new AppError('El código de barras ya está registrado.', 409, 'DUPLICATE_CODE');
-      throw error;
-    }
-  });
+  return productService.createProduct(input, actor);
 }
 
 export async function updateProduct(id, input, actor) {
