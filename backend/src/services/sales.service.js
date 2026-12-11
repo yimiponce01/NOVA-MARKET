@@ -3,6 +3,13 @@ import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
 import { Boleta, Factura } from '../models/Comprobante.js';
 import { syncStockAlert } from './stock-alert.service.js';
+import {
+  calculateCashChange,
+  calculatePaidAndPending,
+  calculateTaxBreakdown,
+  formatReceiptCorrelative,
+  validateCashPayment,
+} from '../domain/sale-pricing.js';
 
 async function assertOwnedDraft(db, saleId, userId, lock = false) {
   const result = await db.query(`SELECT * FROM venta WHERE id_venta=$1 AND id_usuario=$2 ${lock ? 'FOR UPDATE' : ''}`, [saleId, userId]);
@@ -27,13 +34,12 @@ export async function getSale(id, userId, db = { query }) {
     FROM detalle_venta d JOIN producto p ON p.id_producto=d.id_producto WHERE d.id_venta=$1 ORDER BY d.id_detalle`, [id]);
   const payments = await db.query(`SELECT id_pago AS id,metodo_pago AS method,monto,monto_recibido AS "receivedAmount",
     estado AS status,referencia AS reference FROM pago WHERE id_venta=$1 ORDER BY id_pago`, [id]);
-  const total = Number(sale.rows[0].total);
-  const paid = payments.rows.filter((payment) => payment.status === 'APROBADO').reduce((sum, payment) => sum + Number(payment.monto), 0);
+  const { total, taxable, tax } = calculateTaxBreakdown(sale.rows[0].total);
+  const { paid, pending } = calculatePaidAndPending(payments.rows, total);
   return {
     id: sale.rows[0].id_venta, status: sale.rows[0].estado, date: sale.rows[0].fecha_hora,
     cashRegisterId: sale.rows[0].id_caja, cashRegister: sale.rows[0].caja, cashier: sale.rows[0].cajero,
-    total, taxable: Number((total / 1.18).toFixed(2)), tax: Number((total - total / 1.18).toFixed(2)),
-    paid, pending: Number(Math.max(0, total - paid).toFixed(2)), items: details.rows, payments: payments.rows,
+    total, taxable, tax, paid, pending, items: details.rows, payments: payments.rows,
   };
 }
 
@@ -83,21 +89,34 @@ export async function addPayment(saleId, input, actor) {
     }
     const sale = await getSale(saleId, actor.userId, db);
     if (sale.total <= 0) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
-    if (input.amount > sale.pending + 0.001) throw new AppError('El monto aplicado supera el saldo pendiente.', 422, 'PAYMENT_EXCEEDS_BALANCE');
-    if (input.method === 'EFECTIVO' && Number(input.receivedAmount) < Number(input.amount)) {
-      throw new AppError('El monto recibido no cubre el pago.', 422, 'INSUFFICIENT_CASH');
-    }
+    validateCashPayment({
+      method: input.method,
+      amount: input.amount,
+      pending: sale.pending,
+      receivedAmount: input.receivedAmount,
+    });
     const result = await db.query(`INSERT INTO pago(id_venta,monto,monto_recibido,metodo_pago,estado,referencia)
       VALUES ($1,$2,$3,$4,'APROBADO',$5)
       RETURNING id_pago AS id,metodo_pago AS method,monto,monto_recibido AS "receivedAmount",estado AS status,referencia AS reference`,
     [saleId, input.amount, input.receivedAmount || null, input.method, input.reference || null]);
     return {
       ...result.rows[0],
-      change: input.method === 'EFECTIVO'
-        ? Number((Number(input.receivedAmount) - Number(input.amount)).toFixed(2))
-        : 0,
+      change: calculateCashChange(input.method, input.receivedAmount, input.amount),
     };
   });
+}
+
+async function deductStockForSale(db, saleId, details, actor) {
+  for (const detail of details) {
+    if (Number(detail.stock_actual) < Number(detail.cantidad)) {
+      throw new AppError(`Stock insuficiente para ${detail.nombre}.`, 409, 'INSUFFICIENT_STOCK');
+    }
+    const resultingStock = Number(detail.stock_actual) - Number(detail.cantidad);
+    await db.query('UPDATE inventario SET stock_actual=$2::int WHERE id_producto=$1', [detail.id_producto, resultingStock]);
+    await syncStockAlert(db, detail.id_producto);
+    await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)
+      VALUES ($1,$2,'SALIDA_VENTA',$3,'Venta confirmada',$4)`, [detail.id_producto, actor.userId, detail.cantidad, `VENTA-${saleId}`]);
+  }
 }
 
 export async function confirmSale(saleId, actor) {
@@ -109,14 +128,7 @@ export async function confirmSale(saleId, actor) {
     if (!details.rowCount) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
     const sale = await getSale(saleId, actor.userId, db);
     if (Math.abs(sale.paid - sale.total) > 0.001) throw new AppError('El pago debe cubrir exactamente el total.', 409, 'PAYMENT_INCOMPLETE');
-    for (const detail of details.rows) {
-      if (Number(detail.stock_actual) < Number(detail.cantidad)) throw new AppError(`Stock insuficiente para ${detail.nombre}.`, 409, 'INSUFFICIENT_STOCK');
-      const resultingStock = Number(detail.stock_actual) - Number(detail.cantidad);
-      await db.query('UPDATE inventario SET stock_actual=$2::int WHERE id_producto=$1', [detail.id_producto, resultingStock]);
-      await syncStockAlert(db, detail.id_producto);
-      await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)
-        VALUES ($1,$2,'SALIDA_VENTA',$3,'Venta confirmada',$4)`, [detail.id_producto, actor.userId, detail.cantidad, `VENTA-${saleId}`]);
-    }
+    await deductStockForSale(db, saleId, details.rows, actor);
     await db.query(`UPDATE venta SET estado='PAGADA' WHERE id_venta=$1`, [saleId]);
     await audit(db, { ...actor, action: 'VENTA_CONFIRMADA', description: `Venta ${saleId} confirmada por S/ ${sale.total.toFixed(2)}` });
     return getSale(saleId, actor.userId, db);
@@ -147,6 +159,20 @@ async function resolveClient(db, type, client) {
   return result.rows[0].id_cliente;
 }
 
+async function allocateReceiptSeriesAndNumber(db, type) {
+  const configKey = type === 'FACTURA' ? 'FACTURA' : 'BOLETA';
+  const settings = await db.query(`SELECT clave,valor FROM configuracion
+    WHERE clave IN ($1,$2) FOR UPDATE`, [`SERIE_${configKey}`, `CORRELATIVO_${configKey}`]);
+  const values = Object.fromEntries(settings.rows.map((row) => [row.clave, row.valor]));
+  const next = Number(values[`CORRELATIVO_${configKey}`] || 0) + 1;
+  return {
+    configKey,
+    next,
+    number: formatReceiptCorrelative(next),
+    series: values[`SERIE_${configKey}`],
+  };
+}
+
 export async function issueReceipt(input, actor) {
   return transaction(async (db) => {
     const sale = await db.query('SELECT * FROM venta WHERE id_venta=$1 FOR UPDATE', [input.saleId]);
@@ -154,13 +180,7 @@ export async function issueReceipt(input, actor) {
     const document = input.type === 'FACTURA' ? new Factura(input) : new Boleta(input);
     document.validate();
     const clientId = await resolveClient(db, input.type, input.client);
-    const configKey = input.type === 'FACTURA' ? 'FACTURA' : 'BOLETA';
-    const settings = await db.query(`SELECT clave,valor FROM configuracion
-      WHERE clave IN ($1,$2) FOR UPDATE`, [`SERIE_${configKey}`, `CORRELATIVO_${configKey}`]);
-    const values = Object.fromEntries(settings.rows.map((row) => [row.clave, row.valor]));
-    const next = Number(values[`CORRELATIVO_${configKey}`] || 0) + 1;
-    const number = String(next).padStart(8, '0');
-    const series = values[`SERIE_${configKey}`];
+    const { configKey, next, number, series } = await allocateReceiptSeriesAndNumber(db, input.type);
     const receipt = await db.query(`INSERT INTO comprobante(id_venta,tipo,serie,numero,monto_total,estado)
       VALUES ($1,$2,$3,$4,$5,'GENERADO') RETURNING *`,
     [input.saleId, input.type, series, number, sale.rows[0].total]);
