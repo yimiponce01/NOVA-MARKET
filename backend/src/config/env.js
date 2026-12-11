@@ -1,9 +1,12 @@
 import 'dotenv/config';
-import { assertProductLimits } from './product-limits.js';
+import { assertConfigSecrets, getSafeConfigSummary, loadAppConfig } from './app-config.js';
+
+export { loadAppConfig, getSafeConfigSummary };
 
 export const env = {
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv: (process.env.NODE_ENV || 'development').toLowerCase(),
   port: Number(process.env.PORT || 4000),
+  logLevel: (process.env.LOG_LEVEL || ((process.env.NODE_ENV || 'development').toLowerCase() === 'development' ? 'DEBUG' : 'INFO')).toUpperCase(),
 
   databaseUrl: process.env.DATABASE_URL || (process.env.DB_PASSWORD
     ? `postgresql://${encodeURIComponent(process.env.DB_USER || 'nova_user')}:${encodeURIComponent(process.env.DB_PASSWORD)}@${process.env.DB_HOST || 'localhost'}:${process.env.DB_PORT || 5432}/${process.env.DB_NAME || 'nova_market'}`
@@ -27,15 +30,17 @@ export const env = {
     .filter(Boolean),
 
   backupDir: process.env.BACKUP_DIR || '',
+  paymentDriver: (process.env.PAYMENT_DRIVER || 'disabled').toLowerCase(),
+  paymentGatewayUrl: process.env.PAYMENT_GATEWAY_URL || '',
+  paymentGatewayToken: process.env.PAYMENT_GATEWAY_TOKEN || '',
+  receiptDriver: (process.env.RECEIPT_DRIVER || 'local').toLowerCase(),
+  features: {
+    reportExport: String(process.env.FEATURE_REPORT_EXPORT || 'false').toLowerCase() === 'true',
+  },
 };
 
-export function assertRuntimeEnv() {
-  if (!env.databaseUrl && !env.dbPassword) {
-    throw new Error('Configura DATABASE_URL o DB_PASSWORD en el entorno del backend.');
-  }
-
-  if (!env.jwtSecret || env.jwtSecret.length < 24) {
-    throw new Error('JWT_SECRET es obligatorio y debe tener al menos 24 caracteres.');
-  }
-  assertProductLimits();
+export function assertRuntimeEnv(source = process.env) {
+  const validated = loadAppConfig(source);
+  assertConfigSecrets(validated);
+  return validated;
 }

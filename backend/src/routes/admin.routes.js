@@ -28,6 +28,12 @@ admin.get('/configuracion', asyncHandler(async (_req, res) => ok(res, await serv
 admin.put('/configuracion', validate(z.record(z.union([z.string(), z.number()]))), asyncHandler(async (req, res) =>
   ok(res, await service.updateConfiguration(req.body, { userId: req.user.sub, ip: req.ip }), 'Configuración actualizada.')));
 admin.get('/auditoria', asyncHandler(async (req, res) => ok(res, await service.listAudit(req.query), 'Auditoría consultada.')));
+admin.get('/reportes/:tipo/export', asyncHandler(async (req, res) => {
+  const exported = await service.exportReportCsv(req.params.tipo, req.query, req.user.sub);
+  res.setHeader('Content-Type', exported.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+  return res.status(200).send(exported.csv);
+}));
 admin.get('/reportes/:tipo', asyncHandler(async (req, res) =>
   ok(res, await service.report(req.params.tipo, req.query, req.user.sub), 'Reporte generado.')));
 admin.get('/respaldos', asyncHandler(async (_req, res) => ok(res, await service.listBackups(), 'Respaldos consultados.')));

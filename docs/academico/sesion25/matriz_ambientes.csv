@@ -1,0 +1,11 @@
+aspecto,DEV,TEST,PROD,justificacion
+NODE_ENV,development,test,production,"Activa políticas de validación y valores por defecto por entorno."
+Datos,"PostgreSQL local (DB nova_market_dev/local), seed ficticio","BD de pruebas aislada/pg-mem o BD temporal","BD productiva administrada; sin seeds de demo","Evita contaminación de datos reales."
+LOG_LEVEL,DEBUG,INFO,INFO,"DEBUG solo para diagnóstico local; en prod se rechaza por política (RNF)."
+Notificaciones/Comprobantes,RECEIPT_DRIVER=local,RECEIPT_DRIVER=local,RECEIPT_DRIVER=local o sunat_prod (solo con credenciales reales),"En test no se permite sunat_prod; en prod se rechaza sunat_mock."
+Pagos,PAYMENT_DRIVER=mock o disabled,PAYMENT_DRIVER=mock o disabled,PAYMENT_DRIVER=disabled o gateway (solo HTTPS+token),"Test no permite gateway real; prod rechaza mock."
+Persistencia,Volumen Docker local / DB local,Temporal/efímera o pg-mem en pruebas,Servicio PostgreSQL gestionado con respaldo,"Separación de ambientes y recuperación."
+Secretos,.env local no versionado,Secretos de CI/entorno de prueba,Secret store/variables del entorno,"JWT/DB/password nunca en código ni repo."
+CORS_ORIGINS,http://localhost:5173,origen de test controlado,orígenes HTTPS autorizados,"Limita consumo del API al frontend esperado."
+BACKUP_DIR,./backups local,carpeta temporal,carpeta protegida con permisos operativos,"Respaldo verificable sin exponer rutas sensibles."
+Validación al inicio,"assertRuntimeEnv() + loadAppConfig()","assertRuntimeEnv() en pruebas de arranque/config","assertRuntimeEnv() bloquea arranque inseguro","Fail-fast ante configuración inválida."

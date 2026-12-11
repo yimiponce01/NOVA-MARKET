@@ -1,8 +1,10 @@
 import { query, transaction } from '../config/database.js';
+import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
 import { Boleta, Factura } from '../models/Comprobante.js';
 import { syncStockAlert } from './stock-alert.service.js';
+import { createPaymentProcessor } from './payments/payment-processor.factory.js';
 
 async function assertOwnedDraft(db, saleId, userId, lock = false) {
   const result = await db.query(`SELECT * FROM venta WHERE id_venta=$1 AND id_usuario=$2 ${lock ? 'FOR UPDATE' : ''}`, [saleId, userId]);
@@ -75,27 +77,31 @@ export async function removeSaleItem(saleId, detailId, actor) {
   });
 }
 
-export async function addPayment(saleId, input, actor) {
+export async function addPayment(saleId, input, actor, options = {}) {
+  const processor = options.paymentProcessor ?? createPaymentProcessor(env.paymentDriver, {
+    gatewayUrl: env.paymentGatewayUrl,
+    hasToken: Boolean(env.paymentGatewayToken),
+  });
   return transaction(async (db) => {
     await assertOwnedDraft(db, saleId, actor.userId, true);
-    if (input.method !== 'EFECTIVO') {
-      throw new AppError('La integración financiera no está configurada.', 503, 'INTEGRATION_NOT_CONFIGURED');
-    }
+    const processorResult = await processor.process(input);
     const sale = await getSale(saleId, actor.userId, db);
     if (sale.total <= 0) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
     if (input.amount > sale.pending + 0.001) throw new AppError('El monto aplicado supera el saldo pendiente.', 422, 'PAYMENT_EXCEEDS_BALANCE');
     if (input.method === 'EFECTIVO' && Number(input.receivedAmount) < Number(input.amount)) {
       throw new AppError('El monto recibido no cubre el pago.', 422, 'INSUFFICIENT_CASH');
     }
+    const reference = processorResult.reference || input.reference || null;
     const result = await db.query(`INSERT INTO pago(id_venta,monto,monto_recibido,metodo_pago,estado,referencia)
       VALUES ($1,$2,$3,$4,'APROBADO',$5)
       RETURNING id_pago AS id,metodo_pago AS method,monto,monto_recibido AS "receivedAmount",estado AS status,referencia AS reference`,
-    [saleId, input.amount, input.receivedAmount || null, input.method, input.reference || null]);
+    [saleId, input.amount, input.receivedAmount || null, input.method, reference]);
     return {
       ...result.rows[0],
       change: input.method === 'EFECTIVO'
         ? Number((Number(input.receivedAmount) - Number(input.amount)).toFixed(2))
         : 0,
+      ...(processorResult.simulated ? { simulated: true } : {}),
     };
   });
 }

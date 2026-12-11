@@ -99,6 +99,36 @@ export async function report(type, filters, userId, queryExecutor = query) {
     [userId, `Reporte de ${type}`, type.toUpperCase(), `Registros generados: ${rows.length}`]);
   return { type, generatedAt: new Date().toISOString(), rows };
 }
+
+function escapeCsvCell(value) {
+  const text = value == null ? '' : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+export async function exportReportCsv(
+  type,
+  filters,
+  userId,
+  {
+    queryExecutor = query,
+    featureEnabled = String(process.env.FEATURE_REPORT_EXPORT ?? env.features?.reportExport ?? 'false').toLowerCase() === 'true',
+  } = {},
+) {
+  if (!featureEnabled) {
+    throw new AppError('La exportación de reportes está deshabilitada por configuración.', 503, 'FEATURE_DISABLED');
+  }
+  const generated = await report(type, filters, userId, queryExecutor);
+  const headers = generated.rows.length ? Object.keys(generated.rows[0]) : [];
+  const lines = headers.length
+    ? [headers.join(','), ...generated.rows.map((row) => headers.map((key) => escapeCsvCell(row[key])).join(','))]
+    : [];
+  return {
+    filename: `reporte-${type}.csv`,
+    contentType: 'text/csv; charset=utf-8',
+    csv: lines.join('\n'),
+    rowCount: generated.rows.length,
+  };
+}
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], ...options });
