@@ -1,27 +1,28 @@
 # Actividad C – DTO y contratos
 
-Este documento separa el contrato HTTP actual, el comando de aplicación propuesto y la persistencia. Los límites actuales se verificaron en `productSchema` (`backend/src/routes/catalog.routes.js:11-22`); los campos de salida se verificaron en `mapProduct` (`backend/src/services/catalog.service.js:5-18`).
+## Alcance y estado
+
+Este documento describe el contrato **vigente** de `POST /api/productos` en HEAD `114df80`. La ruta aplica autorización y validación, forma el actor y llama al servicio (`backend/src/routes/catalog.routes.js:11,16-17`). Los esquemas reales están en `product.validator.js`; el mapper y el caso de uso en `catalog.service.js` (`backend/src/validators/product.validator.js:6-20`; `backend/src/services/catalog.service.js:7-21,40-57`).
 
 ## 1. DTO de entrada — `POST /api/productos`
 
-**Estado actual verificado.** El body se valida antes de llamar al servicio; `validate` coloca en `req.body` el valor ya parseado por Zod (`backend/src/routes/catalog.routes.js:28-29`; `backend/src/validators/validate.js:3-9`). Los campos y restricciones se detallan en la tabla de límites de la sección 5.
+El esquema de creación contiene nueve campos y **no declara `active`** (`backend/src/validators/product.validator.js:6-16`). TC-Extra C confirma que enviar `active:false` no hace que el alta cree un producto inactivo (`backend/tests/producto.s29.test.js:207-214`). La validación Zod se aplica en la ruta y los fallos producen 422 con errores de campo (`backend/src/routes/catalog.routes.js:16`; `backend/src/validators/validate.js:3-9`).
 
-| Campo | Tipo después de validar | Obligatorio |
+| Campo | Tipo validado | Obligatorio |
 |---|---|---|
-| `categoryId` | entero positivo | Sí |
-| `code` | string | Sí |
-| `name` | string | Sí |
+| `categoryId` | entero positivo, con coerción a número | Sí |
+| `code` | string con `trim` | Sí |
+| `name` | string con `trim` | Sí |
 | `description` | string, `null` u omitido | No |
-| `price` | número mayor que 0 | Sí |
-| `minimumStock` | entero no negativo | Sí |
-| `maximumStock` | entero positivo, `null` u omitido | No |
-| `initialStock` | entero no negativo u omitido | No |
+| `price` | número mayor que 0, con coerción | Sí |
+| `minimumStock` | entero no negativo, con coerción | Sí |
+| `maximumStock` | entero positivo, `null` u omitido; con coerción | No |
+| `initialStock` | entero no negativo u omitido; con coerción | No |
 | `location` | string, `null` u omitido | No |
-| `active` | boolean u omitido | No |
 
-Zod convierte a número `categoryId`, `price` y los campos de stock que usan `z.coerce.number()`; el comando recibirá esos valores convertidos, no necesariamente el tipo original enviado por JSON (`backend/src/routes/catalog.routes.js:12,16-19`).
+`active` es propio del esquema de actualización, no del de alta (`backend/src/validators/product.validator.js:18-20`). El objeto Zod de creación no lo incluye y la prueba Extra C verifica el resultado observable.
 
-**Ejemplo de body** (ilustrativo; se asume que `categoryId` corresponde a una categoría existente):
+**Ejemplo de body válido** (se presupone una categoría existente):
 
 ```json
 {
@@ -33,23 +34,28 @@ Zod convierte a número `categoryId`, `price` y los campos de stock que usan `z.
   "minimumStock": 3,
   "maximumStock": 30,
   "initialStock": 8,
-  "location": "A-02",
-  "active": true
+  "location": "A-02"
 }
 ```
 
-## 2. Comando del caso de uso
+## 2. Comando del caso de uso y actor
 
-**Propuesta.** `CreateProductCommand` contiene los diez campos de producto ya parseados y validados, sin `req`, `res`, headers ni rutas. La aplicación puede normalizar valores por defecto mediante `domain/product.js`; el controller arma el actor a partir de `req.user.sub` y `req.ip`, tal como hoy hace el handler de ruta (`backend/src/routes/catalog.routes.js:28-29`). La firma propuesta es `createProduct(command, actor)`, manteniendo actor separado de los datos editables del producto.
+El servicio exporta `createProduct(input, actor)` y su fábrica permite inyectar el puerto de persistencia (`backend/src/services/catalog.service.js:40-56`). Recibe los campos ya validados; agrega `initialStock` por defecto y el estado inicial ACTIVO. El estado de stock del DTO se calcula al mapear la fila (`backend/src/services/catalog.service.js:42-48`; `backend/src/domain/product.js:1-12`).
 
-Las propiedades del comando conservan tipo y obligatoriedad del DTO de entrada (ver sección 1): `categoryId: number` y `code`, `name`, `price`, `minimumStock` requeridos; `description?: string | null`, `maximumStock?: number | null`, `initialStock?: number`, `location?: string | null` y `active?: boolean`. Las restricciones de rango permanecen en la sección 5.
-
-| Contexto del actor | Tipo | Obligatorio |
+| Propiedad del comando | Tipo | Obligatorio |
 |---|---|---|
-| `userId` | number, claim `sub` del usuario autenticado | Sí |
-| `ip` | string, IP observada por Express | Sí |
+| `categoryId` | number entero positivo | Sí |
+| `code` | string | Sí |
+| `name` | string | Sí |
+| `description` | string o `null` | No |
+| `price` | number > 0 | Sí |
+| `minimumStock` | entero ≥ 0 | Sí |
+| `maximumStock` | entero > 0 o `null` | No |
+| `initialStock` | entero ≥ 0; el servicio usa 0 si se omite | No en la entrada |
+| `location` | string o `null` | No |
+| `status` | literal `ACTIVO` | Lo agrega el servicio |
 
-`sub` proviene de `id_usuario`, que es serial/entero en el esquema y se firma en el token de login (`backend/database/migrations/001_initial_schema.sql:9`; `backend/src/services/auth.service.js:17`). La ruta lo pasa junto a `req.ip` (`backend/src/routes/catalog.routes.js:29`).
+El actor no se toma del body. La ruta arma `{ userId, ip }` con `req.user.sub` y `req.ip`, y lo pasa por separado al servicio (`backend/src/routes/catalog.routes.js:16-17`).
 
 ```json
 {
@@ -63,7 +69,7 @@ Las propiedades del comando conservan tipo y obligatoriedad del DTO de entrada (
     "maximumStock": 30,
     "initialStock": 8,
     "location": "A-02",
-    "active": true
+    "status": "ACTIVO"
   },
   "actor": {
     "userId": 7,
@@ -72,29 +78,24 @@ Las propiedades del comando conservan tipo y obligatoriedad del DTO de entrada (
 }
 ```
 
-`actor.userId` y `actor.ip` no deben aceptarse del body: hoy se derivan de la sesión autenticada y de Express (`backend/src/routes/catalog.routes.js:26-29`). El contrato del caso de uso debería tratarlos como metadatos de auditoría, no como propiedades de producto.
-
 ## 3. DTO de salida
 
-**Estado actual verificado.** `mapProduct` transforma las columnas en nombres de API en inglés y calcula `status` (`backend/src/services/catalog.service.js:5-18`). La ruta crea un sobre `{ success, data, message }` y responde HTTP 201 (`backend/src/routes/catalog.routes.js:28-29`; `backend/src/utils/response.js:1-3`).
+`mapProduct` convierte las columnas de base de datos a nombres de API en inglés y calcula `status`; la ruta usa el sobre de `ok` y responde 201 (`backend/src/services/catalog.service.js:7-21,48`; `backend/src/routes/catalog.routes.js:16-17`; `backend/src/utils/response.js:1-3`).
 
-| Campo | Tipo | Obligatorio en la respuesta |
+| Campo | Tipo | Obligatorio |
 |---|---|---|
 | `id` | entero | Sí |
-| `code` | string | Sí |
-| `name` | string | Sí |
+| `code`, `name`, `category` | string | Sí |
 | `description` | string o `null` | Sí |
 | `categoryId` | entero | Sí |
-| `category` | string | Sí |
-| `price` | número | Sí |
-| `stock` | entero | Sí |
-| `minimumStock` | entero | Sí |
+| `price` | number | Sí |
+| `stock`, `minimumStock` | entero | Sí |
 | `maximumStock` | entero o `null` | Sí |
 | `location` | string o `null` | Sí |
 | `status` | `AGOTADO`, `STOCK_BAJO` o `DISPONIBLE` | Sí |
-| `active` | boolean | Sí |
+| `active` | boolean; para el alta resulta `true` | Sí |
 
-**Ejemplo 201** (respuesta ilustrativa para stock 8 y mínimo 3):
+**Ejemplo ilustrativo de respuesta 201:**
 
 ```json
 {
@@ -120,89 +121,85 @@ Las propiedades del comando conservan tipo y obligatoriedad del DTO de entrada (
 
 ## 4. DTO de error y estados HTTP
 
-`AppError` almacena `status`, `code` y `details` opcionalmente (`backend/src/utils/AppError.js:1-7`). El middleware produce `success:false`, `data:null`, `message` y `code`; agrega `details` cuando está definido (`backend/src/middlewares/errorHandler.js:1-10`). Las filas marcadas **brecha** son diferencias entre el contrato solicitado y el comportamiento actual.
+El middleware devuelve `success:false`, `data:null`, `message` y `code`; sólo añade `details` para errores que no sean 500. Un 500 siempre tiene `INTERNAL_ERROR` y el mensaje genérico, aunque el error original se registra en el servidor (`backend/src/middlewares/errorHandler.js:1-10`).
 
-| HTTP | Código/contrato esperado | Comportamiento actual verificado |
+| HTTP | Código / cuerpo | Comportamiento actual |
 |---|---|---|
-| 422 | `VALIDATION_ERROR`, mensaje de validación y `details` con errores por campo. | Se crea `AppError` 422 con `result.error.flatten()`; el handler incluye sus detalles (`backend/src/validators/validate.js:3-6`; `backend/src/middlewares/errorHandler.js:4-9`). |
-| 409 | `DUPLICATE_CODE`, mensaje seguro y sin detalle SQL. | El servicio traduce `23505` del alta a `AppError(..., 409, 'DUPLICATE_CODE')` (`backend/src/services/catalog.service.js:48-50`). |
-| 404 | `PRODUCT_NOT_FOUND` cuando se solicita un producto inexistente. | Se usa al actualizar un id inexistente, y el helper `listProductById` también tiene una comprobación 404 (`backend/src/services/catalog.service.js:64,75-80`); no es la respuesta actual para una categoría inexistente durante el alta. |
-| 500 | `INTERNAL_ERROR`, mensaje genérico, sin stack ni trazas en el JSON. | El mensaje es genérico y el stack no se añade al JSON (`backend/src/middlewares/errorHandler.js:2-10`), pero `code` copia `error.code` cuando exista (`backend/src/middlewares/errorHandler.js:8`). **Brecha:** una falla PostgreSQL no traducida puede exponer su SQLSTATE en `code`, en vez de `INTERNAL_ERROR`. |
-| 500 esperado para FK fallida | Mensaje genérico; el contrato de validación de categoría debería identificar `categoryId` (idealmente 422 para referencia inválida). | **Brecha confirmada por inspección estática:** `producto.id_categoria` tiene FK a `categoria.id_categoria` (`backend/database/migrations/001_initial_schema.sql:41-44`); el servicio solo captura `23505` y vuelve a lanzar otros errores (`backend/src/services/catalog.service.js:48-50`). El handler asigna 500 si no hay `status` y conserva `error.code` (`backend/src/middlewares/errorHandler.js:2,7-9`), por lo que un `23503` de FK sigue la ruta 500 y no da error claro por campo. No se ejecutó una petición contra la base de datos para reproducirlo. |
+| 422 | `VALIDATION_ERROR`, mensaje de validación y `details` | Zod devuelve errores por campo, por ejemplo `name` (`backend/src/validators/validate.js:3-9`). Una categoría inexistente se consulta dentro de la transacción y se convierte a 422 con `details.fieldErrors.categoryId`; existe además traducción de SQLSTATE `23503` (`backend/src/repositories/product.repository.js:8-20,58-65`). TC-05 lo cubre en pg-mem (`backend/tests/producto.s29.test.js:120-130`). |
+| 409 | `DUPLICATE_CODE` | El repositorio traduce SQLSTATE `23505` (`backend/src/repositories/product.repository.js:54-57`); Extra A verifica la respuesta (`backend/tests/producto.s29.test.js:192-198`). |
+| 404 | `PRODUCT_NOT_FOUND` | Aplica a lectura/actualización de un producto inexistente; no es una respuesta prevista del alta (`backend/src/services/catalog.service.js:68,83`). |
+| 500 | `INTERNAL_ERROR`, `Error interno del servidor.`; sin `details` en JSON | El código y mensaje originales de infraestructura no se devuelven en el cuerpo. TC-06 inyecta un fake y comprueba la respuesta (`backend/src/middlewares/errorHandler.js:2-9`; `backend/tests/producto.s29.test.js:132-170`). |
 
-**Ejemplo actual de 422** (el texto de cada error lo genera Zod):
+El error del fake de TC-06 incluye texto SQL, una columna y `code: '23503'`; la prueba verifica que esos datos no aparecen en el JSON y que el código expuesto es `INTERNAL_ERROR` (`backend/tests/producto.s29.test.js:136-169`).
 
-```json
-{
-  "success": false,
-  "data": null,
-  "message": "Los datos enviados no son válidos.",
-  "code": "VALIDATION_ERROR",
-  "details": {
-    "formErrors": [],
-    "fieldErrors": {
-      "name": ["<mensaje generado por Zod>"]
-    }
-  }
-}
-```
+## 5. Límites y reglas por campo
 
-**Ejemplo de 500 esperado por contrato:** el cuerpo contiene el mensaje genérico y no debe incluir stack. En el comportamiento actual, el código puede ser distinto de `INTERNAL_ERROR` si la dependencia entrega `error.code` (`backend/src/middlewares/errorHandler.js:2-10`).
+Los límites se leen de `product-limits.js`; sus valores predeterminados son externos configurables y se validan desde `assertRuntimeEnv()` (`backend/src/config/product-limits.js:1-37`; `backend/src/config/env.js:21-28`; `backend/src/server.js:2-6`).
 
-## 5. Tabla de límites y reglas por campo
+| Campo | Obligatorio / tipo | Mínimo y máximo | Default de alta | Error y campo identificado |
+|---|---|---|---|---|
+| `categoryId` | Sí; entero positivo, coercible | `> 0`; sin máximo Zod | Ninguno | 422 `VALIDATION_ERROR`, `categoryId`; referencia inexistente: 422 con `details.fieldErrors.categoryId`. |
+| `code` | Sí; string, trim | 1–20 caracteres por defecto; `PRODUCT_CODE_MIN/MAX` configurables | Ninguno | 422 en formato/largo, `code`; duplicado 409 `DUPLICATE_CODE`. |
+| `name` | Sí; string, trim | 2–100 caracteres por defecto; `PRODUCT_NAME_MIN/MAX` configurables | Ninguno | 422 `VALIDATION_ERROR`, `name`. |
+| `description` | No; string, `null` u omitido | Máximo 255 por defecto; `PRODUCT_DESCRIPTION_MAX` configurable | Persiste como `null` si se omite o está vacío | 422 `VALIDATION_ERROR`, `description`. |
+| `price` | Sí; number coercible | Mayor que 0; sin máximo Zod | Ninguno | 422 `VALIDATION_ERROR`, `price`; la columna DB agrega `CHECK (precio_venta > 0)` (`backend/database/migrations/001_initial_schema.sql:47`). |
+| `minimumStock` | Sí; entero ≥ 0 coercible | Sin máximo Zod | Ninguno en entrada | 422 `VALIDATION_ERROR`, `minimumStock`. |
+| `maximumStock` | No; entero > 0, `null` u omitido | Sin máximo Zod | `null` al persistir si se omite | 422 `VALIDATION_ERROR`, `maximumStock`. |
+| `initialStock` | No; entero ≥ 0 coercible | Sin máximo Zod | 0 (`backend/src/domain/product.js:1,4-6`) | 422 `VALIDATION_ERROR`, `initialStock`. |
+| `location` | No; string, `null` u omitido | Máximo 50 por defecto; `PRODUCT_LOCATION_MAX` configurable | `null` al persistir si se omite o está vacío | 422 `VALIDATION_ERROR`, `location`. |
+| `active` | No forma parte del esquema de creación; sí es opcional en actualización | No aplica a POST | El estado del producto nuevo es ACTIVO | Se ignora al crear; Extra C comprueba que `active:false` no cambia el estado (`backend/src/validators/product.validator.js:6-20`; `backend/tests/producto.s29.test.js:207-214`). |
 
-Límites y transformaciones provienen de `productSchema` (`backend/src/routes/catalog.routes.js:11-22`); defaults y estado inicial provienen de `createProduct` (`backend/src/services/catalog.service.js:41-45`). La última columna indica el nombre esperado en `details.fieldErrors`, cuyo objeto se obtiene con `flatten()` (`backend/src/validators/validate.js:4-6`).
+Variables nuevas y defaults: `PRODUCT_CODE_MIN=1`, `PRODUCT_CODE_MAX=20`, `PRODUCT_NAME_MIN=2`, `PRODUCT_NAME_MAX=100`, `PRODUCT_DESCRIPTION_MAX=255`, `PRODUCT_LOCATION_MAX=50` (`backend/src/config/product-limits.js:1-7`; `backend/.env.example:16-21`). La configuración rechaza límites no enteros/positivos e incoherencias entre mínimos y máximos; TC-07 comprueba nombre no entero y `PRODUCT_NAME_MIN > PRODUCT_NAME_MAX` (`backend/src/config/product-limits.js:10-25`; `backend/tests/producto.s29.test.js:172-190`).
 
-| Campo | Obligatorio / tipo validado | Mínimo y máximo | Valor por defecto actual | Error esperado | Campo devuelto en validación |
-|---|---|---|---|---|---|
-| `categoryId` | Sí; entero positivo (`number` con coerción). | Entero `> 0`; no se valida existencia en Zod. | Ninguno. | No entero/positivo: 422 `VALIDATION_ERROR`. Categoría inexistente: **brecha**, FK no traducida, flujo 500 / SQLSTATE `23503` (ver sección 4). | `categoryId` para error Zod; la FK no devuelve hoy un campo en `details`. |
-| `code` | Sí; string recortado con `trim`. | 1 a 20 caracteres. | Ninguno. | Formato/largo: 422; duplicado: 409 `DUPLICATE_CODE` (`backend/src/services/catalog.service.js:49`). | `code`. |
-| `name` | Sí; string recortado con `trim`. | 2 a 100 caracteres. | Ninguno. | 422 `VALIDATION_ERROR`. | `name`. |
-| `description` | No; string, `null` u omitido. | Máximo 255 caracteres; no se configura mínimo ni `trim`. | `null` al persistir si se omite o queda vacío (`backend/src/services/catalog.service.js:43`). | Tipo o exceso de longitud: 422. | `description`. |
-| `price` | Sí; número con coerción. | Estrictamente mayor que 0; sin máximo Zod. | Ninguno. | 422 `VALIDATION_ERROR`; la base también impone `CHECK (precio_venta > 0)` (`backend/database/migrations/001_initial_schema.sql:47`). | `price`. |
-| `minimumStock` | Sí; entero con coerción. | Entero desde 0; sin máximo Zod. | Ninguno en el contrato de entrada; la columna DB tiene default 0 (`backend/database/migrations/001_initial_schema.sql:48`). | 422 `VALIDATION_ERROR`; la base también exige `>= 0`. | `minimumStock`. |
-| `maximumStock` | No; entero positivo con coerción, `null` u omitido. | Si se informa, entero `> 0`; sin máximo Zod. | `null` al persistir si se omite (`backend/src/services/catalog.service.js:45`). | 422 `VALIDATION_ERROR`. | `maximumStock`. |
-| `initialStock` | No; entero no negativo con coerción. | Entero desde 0; sin máximo Zod. | 0 (`backend/src/services/catalog.service.js:45`; también existe default 0 en DB, `backend/database/migrations/001_initial_schema.sql:56`). | 422 `VALIDATION_ERROR`. | `initialStock`. |
-| `location` | No; string, `null` u omitido. | Máximo 50 caracteres; no se configura mínimo ni `trim`. | `null` al persistir si se omite o queda vacío (`backend/src/services/catalog.service.js:45`). | 422 `VALIDATION_ERROR`. | `location`. |
-| `active` | No; boolean. | No aplica. | Activo (`estado='ACTIVO'`) excepto si se envía explícitamente `false`, que crea inactivo (`backend/src/services/catalog.service.js:43`). **Brecha** frente al requisito de estado inicial siempre `ACTIVO`. | Tipo distinto de boolean: 422 `VALIDATION_ERROR`. | `active`. |
+## 6. Mapeo de DTO a comando, persistencia y salida
 
-La base impone límites compatibles en `codigo_barra`, `nombre` y `descripcion` (`backend/database/migrations/001_initial_schema.sql:44-46`); `stock_maximo` es nullable sin `CHECK` en el esquema mostrado (`backend/database/migrations/001_initial_schema.sql:58`).
+Los `INSERT`/`SELECT` del adaptador PostgreSQL y el mapper muestran la conversión entre nombres de API y columnas persistentes (`backend/src/repositories/product.repository.js:23-52`; `backend/src/services/catalog.service.js:7-21`; `backend/database/migrations/001_initial_schema.sql:41-59`).
 
-## 6. Mapeo explícito de entrada a salida
-
-La tabla se basa en los `INSERT` y `SELECT` de `backend/src/services/catalog.service.js:41-47,75-80`, en `mapProduct` (`backend/src/services/catalog.service.js:5-18`) y en las columnas definidas por la migración (`backend/database/migrations/001_initial_schema.sql:41-59`). El comando es **propuesto**; las otras asignaciones reflejan el mapeo actual.
-
-| DTO de entrada | Comando propuesto | Entidad/fila y columna real | DTO de salida |
+| DTO de entrada | Comando de aplicación | Fila / columna real | DTO de salida |
 |---|---|---|---|
-| `categoryId` | `categoryId` | `producto.id_categoria` (FK a `categoria.id_categoria`). | `categoryId`; el nombre unido `categoria.nombre` se devuelve como `category`. |
+| `categoryId` | `categoryId` | `producto.id_categoria` (FK a `categoria.id_categoria`) | `categoryId`; `category` viene de `categoria.nombre` |
 | `code` | `code` | `producto.codigo_barra` | `code` |
 | `name` | `name` | `producto.nombre` | `name` |
 | `description` | `description` | `producto.descripcion` | `description` |
 | `price` | `price` | `producto.precio_venta` | `price` |
-| `minimumStock` | `minimumStock` | `producto.stock_minimo` e `inventario.stock_minimo` | `minimumStock` |
+| `minimumStock` | `minimumStock` | `producto.stock_minimo`, `inventario.stock_minimo` | `minimumStock` |
 | `maximumStock` | `maximumStock` | `inventario.stock_maximo` | `maximumStock` |
-| `initialStock` | `initialStock` (default 0) | `inventario.stock_actual` | `stock`; `status` se calcula con stock y mínimo. |
+| `initialStock` | `initialStock`, default 0 | `inventario.stock_actual` | `stock`; `status` se calcula usando stock y mínimo |
 | `location` | `location` | `inventario.ubicacion` | `location` |
-| `active` | `active` (default true) | `producto.estado`: `ACTIVO` o `INACTIVO` | `active` boolean |
-| No aplica al body | `actor.userId`, `actor.ip` | `auditoria.id_usuario`, `auditoria.ip` | No se devuelve como campo de producto. |
-| Generado en persistencia/lectura | No aplica | `producto.id_producto`; `categoria.nombre` obtenida por JOIN | `id`, `category` |
+| No está en el body | `status: ACTIVO` | `producto.estado` | `active: true` |
+| No está en el body | `actor.userId`, `actor.ip` | `auditoria.id_usuario`, `auditoria.ip` | No se expone en el DTO de producto |
 
-El código de alta inserta `producto` y `inventario` y luego `listProductById` une categoría e inventario para generar el DTO (`backend/src/services/catalog.service.js:41-47,75-80`). La auditoría usa `id_usuario` e `ip` (`backend/src/services/audit.service.js:1-4`; `backend/database/migrations/001_initial_schema.sql:217-224`).
+El repositorio registra `PRODUCTO_CREADO` con el actor y devuelve la fila creada al servicio, que la mapea antes de responder (`backend/src/repositories/product.repository.js:46-52`; `backend/src/services/catalog.service.js:48`; `backend/src/services/audit.service.js:1-4`).
 
 ## 7. Justificación de DTO
 
-La interfaz web no debe depender de filas persistentes: el esquema SQL usa `codigo_barra`, `nombre`, `id_categoria`, `precio_venta` y `stock_actual` (`backend/database/migrations/001_initial_schema.sql:43-48,55-59`), mientras el mapper y el consumidor React usan `code`, `name`, `categoryId`, `price` y `stock` (`backend/src/services/catalog.service.js:5-18`; `frontend/src/pages/InventoryPage.jsx:43-44`). El frontend también envía el body en inglés (`frontend/src/pages/InventoryPage.jsx:32-34`). El DTO desacopla esos nombres y evita que cambios de columnas o campos internos se propaguen al cliente; además permite exponer solo la información aprobada para la API.
+La API usa nombres en inglés (`code`, `name`, `categoryId`, `price`, `stock`), mientras PostgreSQL conserva nombres como `codigo_barra`, `nombre`, `id_categoria`, `precio_venta` y `stock_actual` (`backend/src/services/catalog.service.js:7-20`; `backend/database/migrations/001_initial_schema.sql:43-59`). Entregar directamente una fila acoplaría el frontend a nombres y columnas internas y haría que cambios de esquema rompieran el cliente. El mapper hace explícito el contrato de salida y limita qué datos se exponen.
 
-## 8. Correspondencia con los casos de prueba
+## 8. Correspondencia con pruebas vigentes
 
-La prueba actual de catálogo crea una categoría válida y un producto válido, comprueba 201, relación, stock y ubicación, y luego actualiza/busca el producto (`backend/tests/integration.test.js:116-148`).
+Las 11 pruebas S29 añadidas se ejecutan junto con las 12 pruebas previas: la suite del HEAD actual registró 23 aprobadas y 0 fallidas (`evidencia/05-suite-head-actual.txt:156-164`). El backend de prueba usa pg-mem; estos resultados no equivalen a una ejecución de persistencia contra PostgreSQL real (`backend/tests/producto.s29.test.js:4,20`).
 
-| Caso | Campo o contrato que verifica | Respuesta esperada | Cobertura actual en `backend/tests/integration.test.js` |
-|---|---|---|---|
-| TC-01 | Body válido, asociación con categoría, salida con stock. | 201 y DTO de producto. | **Cubierto:** alta con categoría existente y 201; además comprueba categoría, stock y ubicación (`backend/tests/integration.test.js:120-138`). No verifica todos los campos del DTO. |
-| TC-02 | `name` nulo o en blanco; no persistencia. | 422 `VALIDATION_ERROR`, error en `name`; sin fila creada. | **Falta:** el caso de producto de `backend/tests/integration.test.js:116-148` solo manda un nombre válido. |
-| TC-03 | `name` sobre 100 caracteres; no persistencia. | 422 `VALIDATION_ERROR`, error en `name`; sin fila creada. | **Falta:** no se prueba el límite de `name` (`backend/src/routes/catalog.routes.js:14`; `backend/tests/integration.test.js:116-148`). |
-| TC-04 | `description` sobre 255 caracteres; no persistencia. | 422 `VALIDATION_ERROR`, error en `description`; sin fila creada. | **Falta:** no se prueba el límite de `description` (`backend/src/routes/catalog.routes.js:15`; `backend/tests/integration.test.js:116-148`). |
-| TC-05 | `categoryId` inválido o referencia inexistente. | Error claro en `categoryId` (422 para entrada inválida; definir/normalizar respuesta para FK). | **Falta:** solo se crea categoría primero y se envía su id (`backend/tests/integration.test.js:120-125`). La FK y el manejo no traducido dejan la referencia inexistente como brecha (`backend/database/migrations/001_initial_schema.sql:43`; `backend/src/services/catalog.service.js:48-50`). |
-| TC-06 | Falla simulada del repositorio/dependencia y contrato de error. | 500, mensaje genérico y sin trazas; idealmente `INTERNAL_ERROR`. | **Falta:** no se simula una falla de dependencia en la prueba de productos (`backend/tests/integration.test.js:116-148`). El handler da mensaje genérico, pero puede devolver `error.code` (`backend/src/middlewares/errorHandler.js:2-9`). |
-| TC-07 | `assertRuntimeEnv` con configuración inválida antes del listen. | Rechazo al arrancar. | **Falta:** la suite fija valores válidos y carga `app.js` (`backend/tests/integration.test.js:14-29`); no prueba `server.js` con valores inválidos (`backend/src/server.js:2-6`; `backend/src/config/env.js:20-26`). |
+| Caso | Nombre exacto en la prueba | Cobertura y resultado en HEAD |
+|---|---|---|
+| TC-01 | `TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría` | Aprobado; 201, DTO/stock, ACTIVO y auditoría (`backend/tests/producto.s29.test.js:67-83`). |
+| TC-02 | `TC-02 nombre ausente, vacío o en blanco devuelve 422 sin persistir` | Aprobado; faltante, vacío y espacios, error `name` y sin filas nuevas (`backend/tests/producto.s29.test.js:86-98`). |
+| TC-03 | `TC-03 nombre que supera el máximo devuelve 422 sin persistir` | Aprobado; 101 caracteres (`backend/tests/producto.s29.test.js:100-108`). |
+| TC-04 | `TC-04 descripción que supera el máximo devuelve 422 sin persistir` | Aprobado; 256 caracteres (`backend/tests/producto.s29.test.js:110-118`). |
+| TC-05 | `TC-05 categoría inexistente o inválida devuelve 422 sin persistir` | Aprobado; referencia inexistente, 0, negativo y texto; error `categoryId` (`backend/tests/producto.s29.test.js:120-130`). |
+| TC-06 | `TC-06 una falla de persistencia responde 500 genérico sin filtrar detalles internos` | Aprobado con fake de persistencia (`backend/tests/producto.s29.test.js:132-170`). |
+| TC-07 | `TC-07 la validación de configuración rechaza límites inválidos e incoherentes` | Aprobado; configuración inválida e incoherente (`backend/tests/producto.s29.test.js:172-190`). |
+| Extra A | `Extra A código duplicado responde 409 DUPLICATE_CODE` | Aprobado (`backend/tests/producto.s29.test.js:192-198`). |
+| Extra B | `Extra B crear producto requiere token y rol autorizado` | Aprobado; 401 sin token y 403 para CAJERO (`backend/tests/producto.s29.test.js:200-205`). |
+| Extra C | `Extra C active:false en el alta no crea el producto inactivo` | Aprobado (`backend/tests/producto.s29.test.js:207-214`). |
+| Dominio | `regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos` | Aprobado como prueba unitaria; forma parte de las 11 nuevas (`backend/tests/producto.s29.test.js:216-221`). |
+
+El test de integración preexistente también crea una categoría y producto válidos y verifica relación, stock/ubicación y actualización; no cubre por sí solo todos los nuevos casos (`backend/tests/integration.test.js:116-148`).
+
+## Cambios respecto a la versión previa
+
+- La entrada POST ya no incluye `active`; el alta siempre establece ACTIVO y un `active:false` enviado se ignora.
+- Los límites usan configuración externa validada y defaults documentados; el nombre conserva 2–100, descripción 255 y código 1–20 por defecto.
+- La categoría inexistente ahora responde 422 con `categoryId`; el duplicado responde 409 `DUPLICATE_CODE`.
+- Todo 500 devuelve `INTERNAL_ERROR` y el mensaje genérico, sin detalles de infraestructura en el JSON.
+- El repositorio traduce errores PostgreSQL, mientras el servicio delega por `IProductRepository`; la validación de categoría previa también cubre la diferencia de SQLSTATE observada en pg-mem.
+- La evidencia histórica `evidencia/04-cambios.md` conserva líneas anteriores para algunos tests. Está superada por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md); las pruebas ejecutadas en el HEAD actual constan en [evidencia/05-suite-head-actual.txt](evidencia/05-suite-head-actual.txt).

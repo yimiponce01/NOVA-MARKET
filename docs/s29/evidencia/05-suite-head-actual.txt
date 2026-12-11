@@ -1,0 +1,164 @@
+Fecha y hora: 2026-12-11 00:01:30 -05:00
+Comando exacto: $env:PATH = 'C:\Users\Franco Andre\AppData\Local\Temp\copilot-s29-node-22.24.0\node-v22.24.0-win-x64;' + $env:PATH; $env:DOTENV_CONFIG_PATH='C:\__s29_dotenv_disabled__'; Set-Location backend; node --test --test-concurrency=1
+Node: v22.24.0
+Commit HEAD: 114df80
+Estado del árbol: NO limpio; contiene cambios sin confirmar
+git status --short:
+ M README.md
+?? docs/s29/ADR-029.md
+?? docs/s29/AUTOEVALUACION-RUBRICA.md
+?? docs/s29/FICHA-REVISION-PARES.md
+?? docs/s29/MATRIZ-TRAZABILIDAD.md
+?? docs/s29/README.md
+?? docs/s29/evidencia/05-suite-head-actual.txt
+Código de salida: 0
+--- Salida completa ---
+
+TAP version 13
+# Subtest: health usa el contrato uniforme
+ok 1 - health usa el contrato uniforme
+  ---
+  duration_ms: 5196.4905
+  type: 'test'
+  ...
+# Subtest: login rechaza credenciales incorrectas y protege rutas
+ok 2 - login rechaza credenciales incorrectas y protege rutas
+  ---
+  duration_ms: 501.0998
+  type: 'test'
+  ...
+# Subtest: autorización por rol se aplica en backend
+ok 3 - autorización por rol se aplica en backend
+  ---
+  duration_ms: 14.8719
+  type: 'test'
+  ...
+# Subtest: cuenta local yimi se autentica con hash y recibe permisos administrativos
+ok 4 - cuenta local yimi se autentica con hash y recibe permisos administrativos
+  ---
+  duration_ms: 1741.0601
+  type: 'test'
+  ...
+# Subtest: seed no crea la cuenta demo en producción
+ok 5 - seed no crea la cuenta demo en producción
+  ---
+  duration_ms: 1402.4675
+  type: 'test'
+  ...
+# Subtest: alta de usuario persiste bcrypt en PostgreSQL y permite iniciar sesión
+ok 6 - alta de usuario persiste bcrypt en PostgreSQL y permite iniciar sesión
+  ---
+  duration_ms: 919.0426
+  type: 'test'
+  ...
+# Subtest: categorías y productos se crean, relacionan, consultan y actualizan con permisos
+ok 7 - categorías y productos se crean, relacionan, consultan y actualizan con permisos
+  ---
+  duration_ms: 121.0292
+  type: 'test'
+  ...
+# Subtest: flujo completo de apertura, venta, pago, inventario, comprobante y cierre
+ok 8 - flujo completo de apertura, venta, pago, inventario, comprobante y cierre
+  ---
+  duration_ms: 346.7722
+  type: 'test'
+  ...
+# Subtest: movimiento de inventario valida rol y crea alerta de stock
+ok 9 - movimiento de inventario valida rol y crea alerta de stock
+  ---
+  duration_ms: 69.6349
+  type: 'test'
+  ...
+# Subtest: orden de compra conserva detalles y recepción incrementa stock
+ok 10 - orden de compra conserva detalles y recepción incrementa stock
+  ---
+  duration_ms: 176.1244
+  type: 'test'
+  ...
+# Subtest: factura exige RUC y respaldo no finge integración
+ok 11 - factura exige RUC y respaldo no finge integración
+  ---
+  duration_ms: 156.873
+  type: 'test'
+  ...
+# Subtest: auditoría contiene operaciones críticas ejecutadas
+ok 12 - auditoría contiene operaciones críticas ejecutadas
+  ---
+  duration_ms: 18.3872
+  type: 'test'
+  ...
+# Subtest: TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría
+ok 13 - TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría
+  ---
+  duration_ms: 3583.5247
+  type: 'test'
+  ...
+# Subtest: TC-02 nombre ausente, vacío o en blanco devuelve 422 sin persistir
+ok 14 - TC-02 nombre ausente, vacío o en blanco devuelve 422 sin persistir
+  ---
+  duration_ms: 55.6048
+  type: 'test'
+  ...
+# Subtest: TC-03 nombre que supera el máximo devuelve 422 sin persistir
+ok 15 - TC-03 nombre que supera el máximo devuelve 422 sin persistir
+  ---
+  duration_ms: 20.0827
+  type: 'test'
+  ...
+# Subtest: TC-04 descripción que supera el máximo devuelve 422 sin persistir
+ok 16 - TC-04 descripción que supera el máximo devuelve 422 sin persistir
+  ---
+  duration_ms: 16.74
+  type: 'test'
+  ...
+# Subtest: TC-05 categoría inexistente o inválida devuelve 422 sin persistir
+ok 17 - TC-05 categoría inexistente o inválida devuelve 422 sin persistir
+  ---
+  duration_ms: 57.4069
+  type: 'test'
+  ...
+# Subtest: TC-06 una falla de persistencia responde 500 genérico sin filtrar detalles internos
+ok 18 - TC-06 una falla de persistencia responde 500 genérico sin filtrar detalles internos
+  ---
+  duration_ms: 12.282
+  type: 'test'
+  ...
+# Subtest: TC-07 la validación de configuración rechaza límites inválidos e incoherentes
+ok 19 - TC-07 la validación de configuración rechaza límites inválidos e incoherentes
+  ---
+  duration_ms: 2.6476
+  type: 'test'
+  ...
+# Subtest: Extra A código duplicado responde 409 DUPLICATE_CODE
+ok 20 - Extra A código duplicado responde 409 DUPLICATE_CODE
+  ---
+  duration_ms: 47.4989
+  type: 'test'
+  ...
+# Subtest: Extra B crear producto requiere token y rol autorizado
+ok 21 - Extra B crear producto requiere token y rol autorizado
+  ---
+  duration_ms: 15.2554
+  type: 'test'
+  ...
+# Subtest: Extra C active:false en el alta no crea el producto inactivo
+ok 22 - Extra C active:false en el alta no crea el producto inactivo
+  ---
+  duration_ms: 49.9804
+  type: 'test'
+  ...
+# Subtest: regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos
+ok 23 - regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos
+  ---
+  duration_ms: 1.941
+  type: 'test'
+  ...
+1..23
+# tests 23
+# suites 0
+# pass 23
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 18409.3252

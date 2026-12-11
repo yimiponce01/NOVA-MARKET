@@ -1,5 +1,7 @@
 # Actividad B – Paquetes y dependencias
 
+> **Corte histórico y propuesta:** el árbol y diagrama “actual” de esta actividad describen el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`; no representan el HEAD vigente `114df80`. El diagrama y árbol propuestos siguen siendo diseño, no implementación. Para el estado actual ver Actividad C y el código. `evidencia/04-cambios.md` mantiene líneas históricas y quedó superada por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md); la suite del HEAD está en [evidencia/05-suite-head-actual.txt](evidencia/05-suite-head-actual.txt).
+
 ## Árbol de paquetes actual
 
 Árbol **verificado** y limitado a los flujos de productos y login. Los archivos de producto no están separados en ruta, servicio y adaptador: la ruta define esquema/roles y llama directamente al servicio (`backend/src/routes/catalog.routes.js:10-29`); este servicio importa `database.js` y ejecuta SQL (`backend/src/services/catalog.service.js:1,38-50`).
@@ -14,7 +16,7 @@ backend/src/
 ├── interfaces/
 │   └── IUserRepository.js          # Contrato de consultas de usuario (backend/src/interfaces/IUserRepository.js:1-4)
 ├── middlewares/
-│   ├── auth.js                     # Autenticación y autorización (backend/src/middlewares/auth.js:5-23)
+│   ├── auth.js                     # Autenticación y autorización (backend/src/middlewares/auth.js:5-21)
 │   └── errorHandler.js             # Conversión de errores a respuesta HTTP (backend/src/middlewares/errorHandler.js:1-11)
 ├── repositories/
 │   └── user.repository.js          # Consultas SQL de usuario (backend/src/repositories/user.repository.js:1-17)

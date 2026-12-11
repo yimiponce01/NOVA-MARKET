@@ -1,5 +1,7 @@
 # Actividad A – Diagnóstico
 
+> **Corte histórico:** este diagnóstico describe el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`. Las citas de código de esta actividad son de ese estado, no del HEAD vigente `114df80`; el contrato actual está en Actividad C y la implementación vigente en el código. Los resultados históricos de `evidencia/04-cambios.md` quedaron superados por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md); la suite actual está en [evidencia/05-suite-head-actual.txt](evidencia/05-suite-head-actual.txt).
+
 ## Contexto breve
 
 Se analiza el caso de uso **registrar producto**, expuesto por `POST /api/productos` (`backend/src/routes/catalog.routes.js:28-29`).

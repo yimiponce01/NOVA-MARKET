@@ -123,3 +123,4 @@ El estado por funcionalidad sigue el Excel `docs/NOVA_MARKET_Inventario_y_Plan_A
 - [Pruebas](docs/PRUEBAS.md)
 - [Auditoría funcional F01–F37](docs/AUDITORIA-FUNCIONAL.md)
 - [Pendientes y progreso](docs/PENDIENTES.md)
+- [Sesión 29 - registrar producto](docs/s29/README.md)
