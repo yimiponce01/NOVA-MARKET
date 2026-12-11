@@ -1,6 +1,6 @@
 # Actividad A – Diagnóstico
 
-> **Corte histórico:** este diagnóstico describe el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`. Las citas de código de esta actividad son de ese estado, no del HEAD vigente `114df80`; el contrato actual está en Actividad C y la implementación vigente en el código. Los resultados históricos de `evidencia/04-cambios.md` quedaron superados por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md); la suite actual está en [evidencia/05-suite-head-actual.txt](evidencia/05-suite-head-actual.txt).
+> **Corte histórico:** este diagnóstico describe el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`. Las citas de código de esta actividad son de ese estado; no describen el commit de la evidencia 05 (`114df80`) ni el árbol actual basado en `52327dc`, con correcciones locales sin commit. El contrato vigente está en Actividad C y las ejecuciones actuales en las evidencias 09–11. Los resultados históricos de `evidencia/04-cambios.md` quedaron superados por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md).
 
 ## Contexto breve
 

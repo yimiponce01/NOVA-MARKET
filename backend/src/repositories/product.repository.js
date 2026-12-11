@@ -1,7 +1,7 @@
 import { transaction } from '../config/database.js';
 import { IProductRepository } from '../interfaces/IProductRepository.js';
 import { AppError } from '../utils/AppError.js';
-import { audit } from '../services/audit.service.js';
+import { insertAuditRecord } from './audit.repository.js';
 
 export class ProductRepository extends IProductRepository {
   async createProduct(command, actor) {
@@ -43,13 +43,27 @@ export class ProductRepository extends IProductRepository {
           command.maximumStock ?? null,
           command.location || null,
         ]);
-        await audit(db, { ...actor, action: 'PRODUCTO_CREADO', description: `Producto ${command.code} creado` });
+        await insertAuditRecord(db, { ...actor, action: 'PRODUCTO_CREADO', description: `Producto ${command.code} creado` });
 
         const created = await db.query(`SELECT p.*,c.nombre AS categoria,i.stock_actual,
           i.stock_minimo AS stock_minimo_inventario,i.stock_maximo,i.ubicacion
           FROM producto p JOIN categoria c ON c.id_categoria=p.id_categoria
           LEFT JOIN inventario i ON i.id_producto=p.id_producto WHERE p.id_producto=$1`, [productId]);
-        return created.rows[0];
+        const row = created.rows[0];
+        return {
+          id: row.id_producto,
+          code: row.codigo_barra,
+          name: row.nombre,
+          description: row.descripcion,
+          categoryId: row.id_categoria,
+          category: row.categoria,
+          price: Number(row.precio_venta),
+          stock: Number(row.stock_actual ?? 0),
+          minimumStock: Number(row.stock_minimo_inventario ?? row.stock_minimo ?? 0),
+          maximumStock: row.stock_maximo == null ? null : Number(row.stock_maximo),
+          location: row.ubicacion,
+          active: row.estado === 'ACTIVO',
+        };
       });
     } catch (error) {
       if (error.code === '23505') {

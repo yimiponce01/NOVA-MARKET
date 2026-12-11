@@ -1,6 +1,6 @@
 # Actividad B – Paquetes y dependencias
 
-> **Corte histórico y propuesta:** el árbol y diagrama “actual” de esta actividad describen el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`; no representan el HEAD vigente `114df80`. El diagrama y árbol propuestos siguen siendo diseño, no implementación. Para el estado actual ver Actividad C y el código. `evidencia/04-cambios.md` mantiene líneas históricas y quedó superada por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md); la suite del HEAD está en [evidencia/05-suite-head-actual.txt](evidencia/05-suite-head-actual.txt).
+> **Corte histórico y propuesta:** el árbol y diagrama “actual” de esta actividad describen el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`; no representan el commit de la evidencia 05 (`114df80`) ni el árbol actual basado en `52327dc`, con correcciones locales sin commit. El diagrama y árbol propuestos siguen siendo diseño, no implementación. Para el estado actual ver Actividad C y las evidencias 09–11. `evidencia/04-cambios.md` mantiene líneas históricas y quedó superada por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md).
 
 ## Árbol de paquetes actual
 

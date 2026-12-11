@@ -1,10 +1,14 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { newDb } from 'pg-mem';
 import request from 'supertest';
 
+const backendDirectory = fileURLToPath(new URL('..', import.meta.url));
 let app;
 let pool;
 let adminToken;
@@ -59,6 +63,41 @@ async function counts() {
   return { products: products.rows[0].total, inventory: inventory.rows[0].total };
 }
 
+function startServerWithEnvironment(overrides) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['src/server.js'], {
+      cwd: backendDirectory,
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        DOTENV_CONFIG_PATH: path.join(backendDirectory, '.env.s29-missing'),
+        NODE_ENV: 'test',
+        PORT: '0',
+        JWT_SECRET: 'test-only-jwt-secret-with-at-least-32-chars',
+        DB_PASSWORD: 'fake-test-password',
+        ...overrides,
+      },
+      windowsHide: true,
+    });
+    let output = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
+
+    const timeout = setTimeout(() => {
+      child.kill();
+      reject(new Error('El proceso de arranque no terminó tras rechazar la configuración inválida.'));
+    }, 5000);
+    child.once('error', (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timeout);
+      resolve({ code, signal, output });
+    });
+  });
+}
+
 function assertFieldError(response, field) {
   assert.equal(response.body.code, 'VALIDATION_ERROR');
   assert.ok(response.body.details?.fieldErrors?.[field], `details debe identificar el campo ${field}`);
@@ -74,8 +113,28 @@ test('TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría',
   assert.equal(response.body.data.stock, input.initialStock);
   assert.equal(response.body.data.status, 'DISPONIBLE');
   assert.equal(response.body.data.active, true);
-  const product = await pool.query('SELECT estado FROM producto WHERE codigo_barra=$1', [input.code]);
+  const product = await pool.query('SELECT id_producto,estado FROM producto WHERE codigo_barra=$1', [input.code]);
   assert.equal(product.rows[0].estado, 'ACTIVO');
+  const category = await pool.query('SELECT nombre FROM categoria WHERE id_categoria=$1', [input.categoryId]);
+  assert.deepEqual(response.body, {
+    success: true,
+    data: {
+      id: product.rows[0].id_producto,
+      code: input.code,
+      name: input.name,
+      description: input.description,
+      categoryId: input.categoryId,
+      category: category.rows[0].nombre,
+      price: input.price,
+      stock: input.initialStock,
+      minimumStock: input.minimumStock,
+      maximumStock: input.maximumStock,
+      location: input.location,
+      status: 'DISPONIBLE',
+      active: true,
+    },
+    message: 'Producto creado.',
+  });
   const audit = await pool.query(
     `SELECT 1 FROM auditoria WHERE accion='PRODUCTO_CREADO' AND descripcion=$1`,
     [`Producto ${input.code} creado`],
@@ -83,8 +142,8 @@ test('TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría',
   assert.equal(audit.rowCount, 1);
 });
 
-test('TC-02 nombre ausente, vacío o en blanco devuelve 422 sin persistir', async () => {
-  for (const name of [undefined, '', '   ']) {
+test('TC-02 nombre nulo, ausente, vacío o en blanco devuelve 422 sin persistir', async () => {
+  for (const name of [null, undefined, '', '   ']) {
     const input = productInput();
     if (name === undefined) delete input.name;
     else input.name = name;
@@ -169,7 +228,26 @@ test('TC-06 una falla de persistencia responde 500 genérico sin filtrar detalle
   assert.equal(loggedErrors[0].code, '23503');
 });
 
-test('TC-07 la validación de configuración rechaza límites inválidos e incoherentes', async () => {
+test('TC-07 el arranque real rechaza límites inválidos antes de escuchar y conserva la validación unitaria', async () => {
+  const startupCases = [
+    {
+      PRODUCT_NAME_MAX: 'cien',
+      expectedMessage: 'PRODUCT_NAME_MAX debe ser un entero positivo.',
+    },
+    {
+      PRODUCT_NAME_MIN: '101',
+      PRODUCT_NAME_MAX: '100',
+      expectedMessage: 'PRODUCT_NAME_MIN no puede ser mayor que PRODUCT_NAME_MAX.',
+    },
+  ];
+  for (const { expectedMessage, ...overrides } of startupCases) {
+    const result = await startServerWithEnvironment(overrides);
+    assert.notEqual(result.code, 0);
+    assert.equal(result.signal, null);
+    assert.equal(result.output.trim(), expectedMessage);
+    assert.doesNotMatch(result.output, /NOVA API escuchando/);
+  }
+
   const { assertRuntimeEnv } = await import('../src/config/env.js');
   const original = {
     PRODUCT_NAME_MIN: process.env.PRODUCT_NAME_MIN,

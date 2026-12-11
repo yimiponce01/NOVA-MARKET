@@ -1,7 +1,6 @@
 import { query, transaction } from '../config/database.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
-import { ProductRepository } from '../repositories/product.repository.js';
 import { INITIAL_PRODUCT_STATUS, getStockStatus, getInitialStock } from '../domain/product.js';
 
 const mapProduct = (row) => ({
@@ -37,7 +36,7 @@ export async function listProducts({ q = '', category, stockStatus }) {
   return result.rows.map(mapProduct);
 }
 
-export function createCatalogService({ productRepository = new ProductRepository() } = {}) {
+export function createCatalogService({ productRepository }) {
   return {
     async createProduct(input, actor) {
       const command = {
@@ -45,15 +44,24 @@ export function createCatalogService({ productRepository = new ProductRepository
         initialStock: getInitialStock(input.initialStock),
         status: INITIAL_PRODUCT_STATUS,
       };
-      return mapProduct(await productRepository.createProduct(command, actor));
+      const product = await productRepository.createProduct(command, actor);
+      return {
+        id: product.id,
+        code: product.code,
+        name: product.name,
+        description: product.description,
+        categoryId: product.categoryId,
+        category: product.category,
+        price: Number(product.price),
+        stock: Number(product.stock ?? 0),
+        minimumStock: Number(product.minimumStock ?? 0),
+        maximumStock: product.maximumStock == null ? null : Number(product.maximumStock),
+        location: product.location,
+        status: getStockStatus(Number(product.stock), Number(product.minimumStock)),
+        active: product.active,
+      };
     },
   };
-}
-
-const productService = createCatalogService();
-
-export async function createProduct(input, actor) {
-  return productService.createProduct(input, actor);
 }
 
 export async function updateProduct(id, input, actor) {

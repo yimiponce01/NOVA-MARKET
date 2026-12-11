@@ -6,6 +6,7 @@ import { ok } from '../utils/response.js';
 import { validate } from '../validators/validate.js';
 import { productCreateSchema, productUpdateSchema } from '../validators/product.validator.js';
 import * as service from '../services/catalog.service.js';
+import { catalogService } from '../composition.js';
 
 const router = Router();
 const managementRoles = ['ADMINISTRADOR', 'ASISTENTE_ADMINISTRATIVO', 'ENCARGADO_INVENTARIO'];
@@ -14,7 +15,7 @@ const categorySchema = z.object({ name: z.string().trim().min(2).max(60), descri
 router.use(authenticate);
 router.get('/productos', asyncHandler(async (req, res) => ok(res, await service.listProducts(req.query), 'Productos consultados.')));
 router.post('/productos', authorize(...managementRoles), validate(productCreateSchema), asyncHandler(async (req, res) =>
-  ok(res, await service.createProduct(req.body, { userId: req.user.sub, ip: req.ip }), 'Producto creado.', 201)));
+  ok(res, await catalogService.createProduct(req.body, { userId: req.user.sub, ip: req.ip }), 'Producto creado.', 201)));
 router.put('/productos/:id', authorize(...managementRoles), validate(productUpdateSchema), asyncHandler(async (req, res) =>
   ok(res, await service.updateProduct(Number(req.params.id), req.body, { userId: req.user.sub, ip: req.ip }), 'Producto actualizado.')));
 router.get('/categorias', asyncHandler(async (_req, res) => ok(res, await service.listCategories(), 'Categorías consultadas.')));
