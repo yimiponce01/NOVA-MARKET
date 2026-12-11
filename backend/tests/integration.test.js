@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import express from 'express';
 import { newDb } from 'pg-mem';
 import request from 'supertest';
 
@@ -22,6 +23,7 @@ before(async () => {
   const adapter = memory.adapters.createPg();
   pool = new adapter.Pool();
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await fs.readFile(new URL('../database/migrations/003_sale_idempotency.sql', import.meta.url), 'utf8'));
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   ({ seedDatabase } = await import('../src/services/seed.service.js'));
@@ -152,12 +154,49 @@ test('flujo completo de apertura, venta, pago, inventario, comprobante y cierre'
     .send({ cashRegisterId: 1, initialAmount: 200 });
   assert.equal(opened.status, 201);
 
+  const preflight = await request(app).options('/api/ventas')
+    .set('Origin', 'http://localhost:5173')
+    .set('Access-Control-Request-Method', 'POST')
+    .set('Access-Control-Request-Headers', 'authorization,content-type,idempotency-key');
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers['access-control-allow-headers'], /Idempotency-Key/i);
+
+  const missingKey = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
+  assert.equal(missingKey.status, 400);
+  assert.equal(missingKey.body.code, 'IDEMPOTENCY_KEY_REQUIRED');
+  const invalidInput = await request(app).post('/api/ventas').set(auth(tokens.cashier))
+    .set('Idempotency-Key', 'integration-sale-invalid-input').send({});
+  assert.equal(invalidInput.status, 422);
+  assert.equal(invalidInput.body.code, 'VALIDATION_ERROR');
+  const invalidKey = await request(app).post('/api/ventas').set(auth(tokens.cashier))
+    .set('Idempotency-Key', 'short').send({ cashRegisterId: 1 });
+  assert.equal(invalidKey.status, 422);
+  assert.equal(invalidKey.body.code, 'IDEMPOTENCY_KEY_INVALID');
+  const forbidden = await request(app).post('/api/ventas').set(auth(tokens.warehouse))
+    .set('Idempotency-Key', 'integration-sale-forbidden').send({ cashRegisterId: 1 });
+  assert.equal(forbidden.status, 403);
+  assert.equal(forbidden.body.code, 'FORBIDDEN');
+
+  const idempotencyKey = 'integration-sale-create-0001';
+  const countBefore = (await pool.query('SELECT count(*)::int AS total FROM venta_idempotencia')).rows[0].total;
+  const created = await request(app).post('/api/ventas').set(auth(tokens.cashier))
+    .set('Idempotency-Key', idempotencyKey).send({ cashRegisterId: 1 });
+  assert.equal(created.status, 201);
+  const replay = await request(app).post('/api/ventas').set(auth(tokens.cashier))
+    .set('Idempotency-Key', idempotencyKey).send({ cashRegisterId: 1 });
+  assert.equal(replay.status, 201);
+  assert.equal(replay.headers['idempotency-replayed'], 'true');
+  assert.equal(replay.body.data.id, created.body.data.id);
+  assert.equal((await pool.query('SELECT count(*)::int AS total FROM venta_idempotencia')).rows[0].total, countBefore + 1);
+  const reusedKey = await request(app).post('/api/ventas').set(auth(tokens.cashier))
+    .set('Idempotency-Key', idempotencyKey).send({ cashRegisterId: 2 });
+  assert.equal(reusedKey.status, 409);
+  assert.equal(reusedKey.body.code, 'IDEMPOTENCY_KEY_REUSED');
+
   const duplicate = await request(app).post('/api/caja/apertura').set(auth(tokens.cashier))
     .send({ cashRegisterId: 1, initialAmount: 100 });
   assert.equal(duplicate.status, 409);
 
-  const created = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
-  assert.equal(created.status, 201);
   const saleId = created.body.data.id;
 
   const added = await request(app).post(`/api/ventas/${saleId}/items`).set(auth(tokens.cashier))
@@ -201,6 +240,44 @@ test('flujo completo de apertura, venta, pago, inventario, comprobante y cierre'
     .send({ cashRegisterId: 1, countedAmount: 224.9 });
   assert.equal(closed.status, 200);
   assert.equal(closed.body.data.difference, 0);
+});
+
+test('falla de persistencia del registro de venta devuelve un error público genérico', async () => {
+  const { createSaleCreationService } = await import('../src/services/sale-creation.service.js');
+  const saleCreationService = createSaleCreationService({
+    saleRepository: {
+      async createDraft() {
+        throw Object.assign(new Error('INSERT INTO venta failed with secret connection detail'), {
+          code: 'ECONNREFUSED',
+          query: 'INSERT INTO venta',
+        });
+      },
+    },
+  });
+  const { asyncHandler } = await import('../src/utils/asyncHandler.js');
+  const { errorHandler } = await import('../src/middlewares/errorHandler.js');
+  const testApp = express();
+  testApp.post('/', asyncHandler(async (_req, res) => {
+    await saleCreationService.createSale({ cashRegisterId: 1 }, { userId: 1, ip: '127.0.0.1' }, 'test-sale-persistence-failure');
+    res.sendStatus(201);
+  }));
+  testApp.use(errorHandler);
+
+  const loggedErrors = [];
+  const errorLogger = console.error;
+  console.error = (error) => loggedErrors.push(error);
+  let response;
+  try {
+    response = await request(testApp).post('/');
+  } finally {
+    console.error = errorLogger;
+  }
+  assert.equal(response.status, 500);
+  assert.equal(response.body.message, 'Error interno del servidor.');
+  assert.equal(response.body.code, 'INTERNAL_ERROR');
+  assert.equal(Object.hasOwn(response.body, 'details'), false);
+  assert.doesNotMatch(JSON.stringify(response.body), /INSERT|ECONNREFUSED|secret|stack/i);
+  assert.equal(loggedErrors[0].code, 'ECONNREFUSED');
 });
 
 test('movimiento de inventario valida rol y crea alerta de stock', async () => {

@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Minus, Plus, Search, ShoppingCart, Trash2, WalletCards } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
@@ -16,6 +16,7 @@ export default function PosPage() {
   const [client, setClient] = useState({ name: '', dni: '', ruc: '' });
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState({ message: '', type: 'success' });
+  const createSaleKey = useRef(null);
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
@@ -42,7 +43,13 @@ export default function PosPage() {
   const ensureSale = async () => {
     if (sale) return sale;
     if (!cash.data) throw new Error('Debes abrir la caja antes de iniciar una venta.');
-    const created = await api('/ventas', { method: 'POST', body: { cashRegisterId: cash.data.cashRegisterId } });
+    if (!createSaleKey.current) createSaleKey.current = window.crypto.randomUUID();
+    const created = await api('/ventas', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': createSaleKey.current },
+      body: { cashRegisterId: cash.data.cashRegisterId },
+    });
+    createSaleKey.current = null;
     setSale(created);
     return created;
   };
@@ -67,7 +74,7 @@ export default function PosPage() {
 
   const cancel = async () => {
     if (!sale) return;
-    try { await api(`/ventas/${sale.id}/anular`, { method: 'POST' }); setSale(null); notify('Venta anulada sin afectar inventario.'); }
+    try { await api(`/ventas/${sale.id}/anular`, { method: 'POST' }); setSale(null); createSaleKey.current = null; notify('Venta anulada sin afectar inventario.'); }
     catch (error) { notify(error.message, 'error'); }
   };
 
@@ -82,7 +89,7 @@ export default function PosPage() {
         ? { name: client.name.trim(), ...(receiptType === 'FACTURA' ? { ruc: client.ruc } : client.dni ? { dni: client.dni } : {}) }
         : null;
       const receipt = await api('/comprobantes', { method: 'POST', body: { saleId: sale.id, type: receiptType, client: clientData } });
-      setPayment(false); setSale(null); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
+      setPayment(false); setSale(null); createSaleKey.current = null; setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
       notify(`Venta confirmada. ${receiptType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
       const catalog = await api('/productos'); setProducts(catalog);
     } catch (error) { notify(error.message, 'error'); }

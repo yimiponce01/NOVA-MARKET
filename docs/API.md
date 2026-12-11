@@ -24,6 +24,10 @@ Todas las rutas salvo login y health requieren `Authorization: Bearer <JWT>`.
 | Auditoría | `GET /auditoria` | Administrador |
 | Respaldos | `GET/POST /respaldos`, restaurar | Administrador |
 
+### Inicio de venta
+
+`POST /ventas` requiere rol `CAJERO`, cuerpo `{ "cashRegisterId": <id> }` y cabecera `Idempotency-Key` (8-128 caracteres permitidos). Una repetición con la misma clave y entrada devuelve la venta existente; si la misma clave se reutiliza con otra entrada, responde `409 IDEMPOTENCY_KEY_REUSED`. La clave y la venta se persisten en una transacción. Consulta [contrato detallado de Sesión 26](sesion-26/CONTRATO-VENTA.md).
+
 ## Integraciones externas
 
 - Tarjeta/Yape/Plin: responde `503 INTEGRATION_NOT_CONFIGURED` mientras `PAYMENT_GATEWAY_ENABLED=false`.

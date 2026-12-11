@@ -3,6 +3,9 @@ import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
 import { Boleta, Factura } from '../models/Comprobante.js';
 import { syncStockAlert } from './stock-alert.service.js';
+import { getSale } from '../repositories/sale.repository.js';
+
+export { getSale };
 
 async function assertOwnedDraft(db, saleId, userId, lock = false) {
   const result = await db.query(`SELECT * FROM venta WHERE id_venta=$1 AND id_usuario=$2 ${lock ? 'FOR UPDATE' : ''}`, [saleId, userId]);
@@ -15,36 +18,6 @@ async function calculateSale(db, saleId) {
   const total = await db.query('SELECT COALESCE(SUM(subtotal),0) AS total FROM detalle_venta WHERE id_venta=$1', [saleId]);
   await db.query('UPDATE venta SET total=$2 WHERE id_venta=$1', [saleId, total.rows[0].total]);
   return Number(total.rows[0].total);
-}
-
-export async function getSale(id, userId, db = { query }) {
-  const sale = await db.query(`SELECT v.*,c.codigo AS caja,CONCAT(u.nombre,' ',u.apellido) AS cajero
-    FROM venta v JOIN caja c ON c.id_caja=v.id_caja JOIN usuario u ON u.id_usuario=v.id_usuario
-    WHERE v.id_venta=$1 AND ($2::int IS NULL OR v.id_usuario=$2)`, [id, userId || null]);
-  if (!sale.rowCount) throw new AppError('Venta no encontrada.', 404, 'SALE_NOT_FOUND');
-  const details = await db.query(`SELECT d.id_detalle AS id,d.id_producto AS "productId",p.codigo_barra AS code,p.nombre,
-    d.cantidad AS quantity,d.precio_unitario AS price,d.subtotal
-    FROM detalle_venta d JOIN producto p ON p.id_producto=d.id_producto WHERE d.id_venta=$1 ORDER BY d.id_detalle`, [id]);
-  const payments = await db.query(`SELECT id_pago AS id,metodo_pago AS method,monto,monto_recibido AS "receivedAmount",
-    estado AS status,referencia AS reference FROM pago WHERE id_venta=$1 ORDER BY id_pago`, [id]);
-  const total = Number(sale.rows[0].total);
-  const paid = payments.rows.filter((payment) => payment.status === 'APROBADO').reduce((sum, payment) => sum + Number(payment.monto), 0);
-  return {
-    id: sale.rows[0].id_venta, status: sale.rows[0].estado, date: sale.rows[0].fecha_hora,
-    cashRegisterId: sale.rows[0].id_caja, cashRegister: sale.rows[0].caja, cashier: sale.rows[0].cajero,
-    total, taxable: Number((total / 1.18).toFixed(2)), tax: Number((total - total / 1.18).toFixed(2)),
-    paid, pending: Number(Math.max(0, total - paid).toFixed(2)), items: details.rows, payments: payments.rows,
-  };
-}
-
-export async function createSale(input, actor) {
-  return transaction(async (db) => {
-    const shift = await db.query(`SELECT 1 FROM cierre_caja WHERE id_caja=$1 AND id_usuario=$2 AND estado='ABIERTA'`, [input.cashRegisterId, actor.userId]);
-    if (!shift.rowCount) throw new AppError('Debes abrir la caja antes de registrar ventas.', 409, 'CASH_NOT_OPEN');
-    const result = await db.query(`INSERT INTO venta(id_usuario,id_caja) VALUES ($1,$2) RETURNING id_venta`, [actor.userId, input.cashRegisterId]);
-    await audit(db, { ...actor, action: 'VENTA_INICIADA', description: `Venta ${result.rows[0].id_venta} iniciada` });
-    return getSale(result.rows[0].id_venta, actor.userId, db);
-  });
 }
 
 export async function setSaleItem(saleId, input, actor) {

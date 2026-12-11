@@ -57,23 +57,29 @@ describe('NOVA MARKET frontend', () => {
   });
 
   it('valida los datos de factura antes de confirmar el cobro', async () => {
+    const saleRequestKeys = [];
     sessionStorage.setItem('nova-session', JSON.stringify({
       token: 'cashier-token',
       user: { id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' },
     }));
     window.history.pushState({}, '', '/pos');
-    vi.stubGlobal('fetch', vi.fn((url) => {
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
       const value = String(url);
       if (value.endsWith('/auth/me')) return json({ id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' });
       if (value.endsWith('/caja/estado')) return json({ shiftId: 1, cashRegisterId: 1, code: 'CAJA-01', initialAmount: 200 });
       if (value.endsWith('/productos')) return json([{ id: 1, code: '7750001', name: 'Arroz extra', price: 24.9, stock: 10, minimumStock: 2, category: 'Abarrotes', status: 'DISPONIBLE' }]);
-      if (value.endsWith('/ventas')) return json({ id: 10, total: 24.9, pending: 24.9, items: [] });
+      if (value.endsWith('/ventas')) {
+        saleRequestKeys.push(options.headers['Idempotency-Key']);
+        return json({ id: 10, total: 24.9, pending: 24.9, items: [] });
+      }
       if (value.endsWith('/ventas/10/items')) return json({ id: 10, total: 24.9, pending: 24.9, items: [{ id: 5, productId: 1, quantity: 1, price: 24.9, subtotal: 24.9 }] });
       return json({});
     }));
     render(<App />);
     fireEvent.change(await screen.findByLabelText(/buscar por/i), { target: { value: 'Arroz' } });
     fireEvent.click(await screen.findByRole('button', { name: /arroz extra/i }));
+    await waitFor(() => expect(saleRequestKeys).toHaveLength(1));
+    expect(saleRequestKeys[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     fireEvent.click(await screen.findByRole('button', { name: /cobrar ahora/i }));
     fireEvent.change(screen.getByLabelText(/tipo de comprobante/i), { target: { value: 'FACTURA' } });
     fireEvent.change(screen.getByLabelText(/razón social/i), { target: { value: 'Comercial de prueba' } });

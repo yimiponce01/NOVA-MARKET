@@ -10,3 +10,5 @@ $encodedPassword = [System.Uri]::EscapeDataString($password)
 $env:DATABASE_URL = "postgresql://nova_market_test_user:$encodedPassword@127.0.0.1:55432/nova_market_test"
 node tests/postgres/validate-reports.mjs
 if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL report validation failed.' }
+node tests/postgres/validate-sale-idempotency.mjs
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL sale idempotency validation failed.' }

@@ -5,6 +5,8 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/response.js';
 import { validate } from '../validators/validate.js';
 import * as service from '../services/sales.service.js';
+import { saleCreationService } from '../composition.js';
+import { validateIdempotencyKey } from '../validators/sales.validator.js';
 
 const sales = Router();
 const receipts = Router();
@@ -23,8 +25,11 @@ const clientSchema = z.object({
 const receiptSchema = z.object({ saleId: z.coerce.number().int().positive(), type: z.enum(['BOLETA', 'FACTURA']), client: clientSchema.optional().nullable() });
 
 sales.use(authenticate, authorize('CAJERO'));
-sales.post('/', validate(z.object({ cashRegisterId: z.coerce.number().int().positive() })), asyncHandler(async (req, res) =>
-  ok(res, await service.createSale(req.body, { userId: req.user.sub, ip: req.ip }), 'Venta iniciada.', 201)));
+sales.post('/', validate(z.object({ cashRegisterId: z.coerce.number().int().positive() })), validateIdempotencyKey, asyncHandler(async (req, res) => {
+  const result = await saleCreationService.createSale(req.body, { userId: req.user.sub, ip: req.ip }, req.idempotencyKey);
+  if (result.replayed) res.set('Idempotency-Replayed', 'true');
+  return ok(res, result.sale, 'Venta iniciada.', 201);
+}));
 sales.get('/:id', asyncHandler(async (req, res) => ok(res, await service.getSale(Number(req.params.id), req.user.sub), 'Venta consultada.')));
 sales.post('/:id/items', validate(itemSchema), asyncHandler(async (req, res) =>
   ok(res, await service.setSaleItem(Number(req.params.id), req.body, { userId: req.user.sub, ip: req.ip }), 'Producto actualizado en la venta.')));
