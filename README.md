@@ -25,7 +25,7 @@ cd ..
 Copy-Item .env.example .env
 ```
 
-Edita los dos archivos `.env` (raíz y `backend`) antes de iniciar. Define el mismo `DB_PASSWORD` fuerte y local en ambos; en `backend/.env` también define un `JWT_SECRET` aleatorio de al menos 24 caracteres, `SEED_ADMIN_PASSWORD` de al menos 8 caracteres y `DEMO_USER_PASSWORD` para la cuenta local de demostración. Esa cuenta solo se crea fuera de producción. Son configuraciones locales, no guardes esos archivos en el proyecto compartido. `DATABASE_URL` puede quedar vacío; si se configura prevalece sobre `DB_*`.
+Edita los archivos `.env` de raíz, `backend` y `frontend` antes de iniciar. Define el mismo `DB_PASSWORD` local en raíz y backend. En `backend/.env`, configura `SUPABASE_URL`, `SUPABASE_ANON_KEY` y, para administrar cuentas desde la aplicación, `SUPABASE_SERVICE_ROLE_KEY`. En `frontend/.env`, configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`. No configures claves secretas en Vite ni guardes archivos `.env` en el proyecto compartido. `DATABASE_URL` puede quedar vacío; si se configura prevalece sobre `DB_*`.
 
 ## PostgreSQL
 
@@ -60,7 +60,7 @@ corepack pnpm seed
 corepack pnpm dev
 ```
 
-Las migraciones se aplican en orden y registran cada archivo para no repetirlo. El seed es idempotente y usa registros ficticios; la contraseña común de los usuarios locales la toma de `SEED_ADMIN_PASSWORD`. La cuenta de demostración local `yimi` usa `DEMO_USER_PASSWORD`; esa variable no se incluye en este documento ni en el ejemplo con un valor.
+Las migraciones se aplican en orden y registran cada archivo para no repetirlo. El seed es idempotente y usa registros ficticios; sus cuentas bcrypt son perfiles locales, no credenciales de Supabase Auth. No ejecutes los seeds de demostración en producción. La cuenta local `yimi` usa `DEMO_USER_PASSWORD`, que no se incluye aquí con un valor.
 
 Health check: <http://localhost:4000/api/health>. Una respuesta 200 confirma API y PostgreSQL; 503 indica que la API está activa pero la base no responde.
 
@@ -77,7 +77,7 @@ cd frontend
 corepack pnpm dev
 ```
 
-Abre <http://localhost:5173>. `frontend/.env` usa `VITE_API_URL=http://localhost:4000/api`; actualízala si cambias el puerto del backend. El backend permite ese origen mediante `CORS_ORIGINS`.
+Abre <http://localhost:5173>. `frontend/.env` usa `VITE_API_URL=http://localhost:4000/api`; actualízala si cambias el puerto del backend. También configura el URL y la clave publicable de Supabase. El backend permite ese origen mediante `CORS_ORIGINS`.
 
 ## Pruebas y build
 
@@ -116,6 +116,8 @@ Define `BACKUP_DIR` en `backend/.env` (por defecto `./backups`, ignorado por Git
 El estado por funcionalidad sigue el Excel `docs/NOVA_MARKET_Inventario_y_Plan_Actualizacion.xlsx`. SUNAT, RENIEC y pasarelas financieras permanecen deshabilitadas si no hay proveedor y credenciales configurados; no se declara aceptación externa real. Las decisiones de negocio pendientes están en `docs/PENDIENTES.md`.
 
 ## Documentación
+
+- [Configuración de Supabase Auth y migración 29](docs/supabase-auth.md)
 
 - [Arquitectura](docs/ARQUITECTURA.md)
 - [API y roles](docs/API.md)

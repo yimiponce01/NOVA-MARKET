@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Badge, Button, Modal, PageState, Toast } from '../components/ui.jsx';
 import { useApi, useQuery } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
-import { useAuth } from '../context/AuthContext.jsx';
+import { useAuth } from '../context/useAuth.js';
 
 export default function InventoryPage() {
   const { session } = useAuth();

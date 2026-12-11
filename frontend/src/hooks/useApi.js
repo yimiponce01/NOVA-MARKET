@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useAuth } from '../context/AuthContext.jsx';
+import { useAuth } from '../context/useAuth.js';
 import { request } from '../services/apiClient.js';
+import { supabaseAuth } from '../services/supabaseAuth.js';
 
 export function useApi() {
   const { session, logout } = useAuth();
   return useCallback(async (path, options = {}) => {
     try {
-      return await request(path, { ...options, token: session?.token });
+      const token = await supabaseAuth.getAccessToken();
+      return await request(path, { ...options, token });
     } catch (error) {
       if (error.status === 401) logout();
       throw error;
     }
-  }, [session?.token, logout]);
+  }, [session?.access_token, logout]);
 }
 
 export function useQuery(path, dependencies = []) {

@@ -40,7 +40,7 @@ sales.post('/:id/anular', asyncHandler(async (req, res) =>
 receipts.use(authenticate);
 receipts.post('/', authorize('CAJERO'), validate(receiptSchema), asyncHandler(async (req, res) =>
   ok(res, await service.issueReceipt(req.body, { userId: req.user.sub, ip: req.ip }), 'Comprobante generado localmente.', 201)));
-receipts.get('/', asyncHandler(async (req, res) => ok(res, await service.listReceipts(req.query), 'Comprobantes consultados.')));
-receipts.get('/:id', asyncHandler(async (req, res) => ok(res, await service.getReceipt(Number(req.params.id)), 'Comprobante consultado.')));
+receipts.get('/', authorize('CAJERO', 'ADMINISTRADOR'), asyncHandler(async (req, res) => ok(res, await service.listReceipts(req.query), 'Comprobantes consultados.')));
+receipts.get('/:id', authorize('CAJERO', 'ADMINISTRADOR'), asyncHandler(async (req, res) => ok(res, await service.getReceipt(Number(req.params.id)), 'Comprobante consultado.')));
 
 export { sales, receipts };

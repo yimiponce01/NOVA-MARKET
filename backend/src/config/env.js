@@ -18,8 +18,9 @@ export const env = {
   dbUser: process.env.DB_USER || 'nova_user',
   dbPassword: process.env.DB_PASSWORD || '',
 
-  jwtSecret: process.env.JWT_SECRET,
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',
+  supabaseUrl: (process.env.SUPABASE_URL || '').replace(/\/$/, ''),
+  supabaseAnonKey: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || '',
+  supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
 
   corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5173')
     .split(',')
@@ -34,8 +35,13 @@ export function assertRuntimeEnv() {
     throw new Error('Configura DATABASE_URL o DB_PASSWORD en el entorno del backend.');
   }
 
-  if (!env.jwtSecret || env.jwtSecret.length < 24) {
-    throw new Error('JWT_SECRET es obligatorio y debe tener al menos 24 caracteres.');
+  if (!env.supabaseUrl || !env.supabaseAnonKey) {
+    throw new Error('Configura SUPABASE_URL y SUPABASE_ANON_KEY en el entorno del backend.');
+  }
+  const isPublishableKey = /^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(env.supabaseAnonKey);
+  const isLegacyAnonJwt = /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(env.supabaseAnonKey);
+  if (!isPublishableKey && !isLegacyAnonJwt) {
+    throw new Error('SUPABASE_ANON_KEY no tiene el formato de una clave publicable/anon de Supabase.');
   }
   assertProductLimits();
 }

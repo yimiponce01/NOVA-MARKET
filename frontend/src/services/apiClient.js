@@ -29,6 +29,5 @@ export async function request(path, { token, body, headers, ...options } = {}) {
 
 export const api = {
   health: () => request('/health'),
-  login: (login, password) => request('/auth/login', { method: 'POST', body: { login, password } }),
   me: (token) => request('/auth/me', { token }),
 };

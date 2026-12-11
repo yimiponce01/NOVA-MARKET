@@ -1,7 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import jwt from 'jsonwebtoken';
 import { newDb } from 'pg-mem';
 import request from 'supertest';
 
@@ -11,12 +10,15 @@ let tokens;
 let ids;
 let seedDatabase;
 let seedLoginDemoUser;
+const authIdentities = new Map();
 const demoPassword = String.fromCharCode(121, 105, 109, 105, 49, 50, 51);
 
 before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = 'postgresql://test:test@localhost/test';
-  process.env.JWT_SECRET = 'nova-market-test-secret-with-32-characters';
+  process.env.SUPABASE_URL = 'https://test.supabase.co';
+  process.env.SUPABASE_ANON_KEY = 'sb_publishable_test_key_1234567890';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key';
   process.env.CORS_ORIGINS = 'http://localhost:5173';
   process.env.PAYMENT_GATEWAY_ENABLED = 'true';
   process.env.SUNAT_ENABLED = 'true';
@@ -24,22 +26,55 @@ before(async () => {
   const adapter = memory.adapters.createPg();
   pool = new adapter.Pool();
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
+  await pool.query('ALTER TABLE usuario ADD COLUMN auth_user_id VARCHAR(36)');
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
+  const workerRole = await pool.query("INSERT INTO rol(nombre,descripcion,estado) VALUES ('TRABAJADOR','Trabajador','ACTIVO') RETURNING id_rol");
+  const seededUsers = (await pool.query('SELECT id_usuario,usuario,correo FROM usuario ORDER BY id_usuario')).rows;
+  for (const [i, user] of seededUsers.entries()) {
+    const id = `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
+    await pool.query('UPDATE usuario SET auth_user_id=$1 WHERE id_usuario=$2', [id, user.id_usuario]);
+    authIdentities.set(`valid-${user.usuario}`, { id, email: user.correo });
+  }
+  const workerAuthId = '00000000-0000-4000-8000-999999999999';
+  await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash,estado,auth_user_id)
+    VALUES ($1,'Trabajador','Prueba','worker@example.test','worker','SUPABASE_AUTH_ONLY','ACTIVO',$2)`, [workerRole.rows[0].id_rol, workerAuthId]);
+  authIdentities.set('valid-worker', { id: workerAuthId, email: 'worker@example.test' });
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/auth/v1/user')) {
+      const token = options.headers?.Authorization?.replace(/^Bearer\s+/i, '');
+      if (token === 'expired-token') return new Response(JSON.stringify({ message: 'JWT expired' }), { status: 401 });
+      if (token === 'provider-key-error') return new Response(JSON.stringify({ message: 'Invalid API key' }), { status: 401 });
+      const identity = authIdentities.get(token);
+      return new Response(JSON.stringify(identity || { message: 'invalid token' }), { status: identity ? 200 : 401 });
+    }
+    if (String(url).endsWith('/auth/v1/admin/users') && options.method === 'POST') {
+      const body = JSON.parse(options.body); const id = `10000000-0000-4000-8000-${String(Date.now()).slice(-12)}`;
+      await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash,estado,auth_user_id)
+        VALUES ($1,$2,$3,$4,$5,'SUPABASE_AUTH_ONLY','ACTIVO',$6)`, [workerRole.rows[0].id_rol,body.user_metadata.nombre,body.user_metadata.apellido,body.email,`wrk_${String(Date.now()).slice(-8)}`,id]);
+      authIdentities.set(`valid-created-${id}`, { id, email: body.email });
+      return new Response(JSON.stringify({ id, email: body.email }), { status: 200 });
+    }
+    if (String(url).includes('/auth/v1/admin/users/') && options.method === 'PUT') {
+      return new Response(JSON.stringify({ id: String(url).split('/').pop() }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
   app = (await import('../src/app.js')).default;
 
   async function login(login) {
-    const response = await request(app).post('/api/auth/login').send({ login, password: 'NovaTest123!' });
-    assert.equal(response.status, 200);
-    return response.body.data.token;
+    const user = (await pool.query('SELECT usuario,auth_user_id,correo FROM usuario WHERE LOWER(correo)=LOWER($1) OR LOWER(usuario)=LOWER($1) LIMIT 1', [login])).rows[0];
+    assert.ok(user);
+    return `valid-${user.usuario}`;
   }
   tokens = {
     admin: await login('admin'),
     cashier: await login('mlopez'),
     warehouse: await login('lperez'),
     inventory: await login('jtorres'),
+    worker: await login('worker'),
   };
   ids = {
     rice: (await pool.query(`SELECT id_producto FROM producto WHERE codigo_barra='7750000000123'`)).rows[0].id_producto,
@@ -60,12 +95,49 @@ test('health usa el contrato uniforme', async () => {
   assert.equal(response.body.data.database, 'connected');
 });
 
-test('login rechaza credenciales incorrectas y protege rutas', async () => {
+test('login propio fue retirado, tokens arbitrarios fallan y rutas privadas requieren Supabase Auth', async () => {
   const invalid = await request(app).post('/api/auth/login').send({ login: 'admin', password: 'Incorrecta1!' });
-  assert.equal(invalid.status, 401);
-  assert.equal(invalid.body.code, 'INVALID_CREDENTIALS');
+  assert.equal(invalid.status, 404);
   const protectedResponse = await request(app).get('/api/productos');
   assert.equal(protectedResponse.status, 401);
+  const forged = await request(app).get('/api/productos').set(auth('arbitrary-token'));
+  assert.equal(forged.status, 401);
+  const expired = await request(app).get('/api/productos').set(auth('expired-token'));
+  assert.equal(expired.status, 401); assert.equal(expired.body.code, 'INVALID_TOKEN');
+  const keyFailure = await request(app).get('/api/productos').set(auth('provider-key-error'));
+  assert.equal(keyFailure.status, 503); assert.equal(keyFailure.body.code, 'AUTH_PROVIDER_CONFIG');
+  assert.equal((await request(app).get('/api/productos').set(auth(tokens.admin))).status, 200);
+});
+
+test('auth distingue fallos de Supabase, del esquema y de PostgreSQL sin filtrar secretos', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { const error = new Error('network'); error.cause = { code: 'EAI_AGAIN' }; throw error; };
+  const providerDown = await request(app).get('/api/auth/me').set(auth(tokens.admin));
+  assert.equal(providerDown.status, 503);
+  assert.equal(providerDown.body.code, 'AUTH_PROVIDER_UNAVAILABLE');
+
+  globalThis.fetch = originalFetch;
+  const { UserRepository } = await import('../src/repositories/user.repository.js');
+  const originalLookup = UserRepository.prototype.findByAuthUserId;
+  try {
+    UserRepository.prototype.findByAuthUserId = async () => { const error = new Error('missing column'); error.code = '42703'; throw error; };
+    const schemaFailure = await request(app).get('/api/auth/me').set(auth(tokens.admin));
+    assert.equal(schemaFailure.status, 500);
+    assert.equal(schemaFailure.body.code, 'PROFILE_SCHEMA_ERROR');
+
+    UserRepository.prototype.findByAuthUserId = async () => { const error = new Error('db offline'); error.code = 'ECONNREFUSED'; throw error; };
+    const dbFailure = await request(app).get('/api/auth/me').set(auth(tokens.admin));
+    assert.equal(dbFailure.status, 503);
+    assert.equal(dbFailure.body.code, 'DATABASE_UNAVAILABLE');
+  } finally {
+    UserRepository.prototype.findByAuthUserId = originalLookup;
+  }
+
+  const unlinkedIdentity = '00000000-0000-4000-8000-888888888888';
+  authIdentities.set('valid-unlinked-diagnostic', { id: unlinkedIdentity, email: 'unlinked@example.test' });
+  const unlinked = await request(app).get('/api/auth/me').set(auth('valid-unlinked-diagnostic'));
+  assert.equal(unlinked.status, 403);
+  assert.equal(unlinked.body.code, 'PROFILE_NOT_LINKED');
 });
 
 test('autorización por rol se aplica en backend', async () => {
@@ -74,16 +146,49 @@ test('autorización por rol se aplica en backend', async () => {
   assert.equal(response.body.code, 'FORBIDDEN');
 });
 
-test('cuenta local yimi se autentica con hash y recibe permisos administrativos', async () => {
-  const response = await request(app).post('/api/auth/login').send({ login: 'yimi', password: demoPassword });
+test('Supabase Auth entrega perfiles de trabajador y administrador con permisos vigentes', async () => {
+  const admin = await request(app).get('/api/auth/me').set(auth(tokens.admin));
+  assert.equal(admin.status, 200);
+  assert.equal(admin.body.data.rol, 'ADMINISTRADOR');
+
+  const worker = await request(app).get('/api/auth/me').set(auth(tokens.worker));
+  assert.equal(worker.status, 200);
+  assert.equal(worker.body.data.rol, 'TRABAJADOR');
+  assert.equal((await request(app).get('/api/inventario').set(auth(tokens.worker))).status, 200);
+  assert.equal((await request(app).get('/api/inventario/alertas').set(auth(tokens.worker))).status, 200);
+  const denied = await request(app).post('/api/inventario/movimientos').set(auth(tokens.worker)).send({});
+  assert.equal(denied.status, 403);
+});
+
+test('inactivos, bloqueados y perfiles sin vínculo no acceden; el rol procede de PostgreSQL', async () => {
+  const adminId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='admin'")).rows[0].id_usuario;
+  const adminUuid = (await pool.query('SELECT auth_user_id FROM usuario WHERE id_usuario=$1', [adminId])).rows[0].auth_user_id;
+  for (const state of ['INACTIVO', 'BLOQUEADO']) {
+    await pool.query('UPDATE usuario SET estado=$1 WHERE id_usuario=$2', [state, adminId]);
+    const denied = await request(app).get('/api/productos').set(auth(tokens.admin));
+    assert.equal(denied.status, 403); assert.equal(denied.body.code, 'USER_INACTIVE');
+  }
+  await pool.query("UPDATE usuario SET estado='ACTIVO',auth_user_id=NULL WHERE id_usuario=$1", [adminId]);
+  const unlinked = await request(app).get('/api/productos').set(auth(tokens.admin));
+  assert.equal(unlinked.status, 403); assert.equal(unlinked.body.code, 'PROFILE_NOT_LINKED');
+  await pool.query('UPDATE usuario SET auth_user_id=$1 WHERE id_usuario=$2', [adminUuid, adminId]);
+  const adminRole = (await pool.query("SELECT id_rol FROM rol WHERE nombre='ADMINISTRADOR'")).rows[0].id_rol;
+  const workerId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='worker'")).rows[0].id_usuario;
+  await pool.query('UPDATE usuario SET id_rol=$1 WHERE id_usuario=$2', [adminRole, workerId]);
+  assert.equal((await request(app).get('/api/usuarios').set(auth(tokens.worker))).status, 200);
+  const workerRole = (await pool.query("SELECT id_rol FROM rol WHERE nombre='TRABAJADOR'")).rows[0].id_rol;
+  await pool.query('UPDATE usuario SET id_rol=$1 WHERE id_usuario=$2', [workerRole, workerId]);
+});
+
+test('cuenta local yimi conserva su perfil y su rol administrativo histórico', async () => {
+  const response = await request(app).get('/api/auth/me').set(auth(`valid-yimi`));
   assert.equal(response.status, 200);
-  assert.equal(response.body.data.user.usuario, 'yimi');
-  assert.equal(response.body.data.user.rol, 'ADMINISTRADOR');
-  assert.equal(Object.hasOwn(response.body.data.user, 'contrasena_hash'), false);
+  assert.equal(response.body.data.usuario, 'yimi');
+  assert.equal(response.body.data.rol, 'ADMINISTRADOR');
   const stored = await pool.query('SELECT contrasena_hash FROM usuario WHERE usuario=$1', ['yimi']);
   assert.notEqual(stored.rows[0].contrasena_hash, demoPassword);
   assert.match(stored.rows[0].contrasena_hash, /^\$2[aby]\$/);
-  const protectedResponse = await request(app).get('/api/usuarios').set(auth(response.body.data.token));
+  const protectedResponse = await request(app).get('/api/usuarios').set(auth('valid-yimi'));
   assert.equal(protectedResponse.status, 200);
   await pool.query(`UPDATE usuario SET nombre='Perfil anterior',apellido='Local',estado='INACTIVO' WHERE usuario=$1`, ['yimi']);
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
@@ -102,7 +207,7 @@ test('seed no crea la cuenta demo en producción', async () => {
   assert.equal((await pool.query('SELECT count(*)::int AS total FROM usuario WHERE usuario=$1', ['yimi'])).rows[0].total, 1);
 });
 
-test('cuenta login demo se crea y repara solo por correo con hash, JWT y rol administrador', async () => {
+test('fixture local conserva su hash histórico sin reactivar el login propio', async () => {
   const password = 'DemoLoginTest123!';
   await assert.rejects(seedLoginDemoUser(pool, { password, nodeEnv: 'Production' }), /deshabilitada en producción/);
   const cashierRoleForCollision = (await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'")).rows[0].id_rol;
@@ -132,27 +237,8 @@ test('cuenta login demo se crea y repara solo por correo con hash, JWT y rol adm
   assert.notEqual(stored.rows[0].contrasena_hash, password);
   assert.match(stored.rows[0].contrasena_hash, /^\$2[aby]\$/);
 
-  const login = await request(app).post('/api/auth/login').send({ login: 'admin123@gmail.com', password });
-  assert.equal(login.status, 200);
-  assert.equal(login.body.data.user.correo, 'admin123@gmail.com');
-  assert.equal(login.body.data.user.rol, 'ADMINISTRADOR');
-  assert.equal(Object.hasOwn(login.body.data.user, 'contrasena_hash'), false);
-  const claims = jwt.verify(login.body.data.token, process.env.JWT_SECRET);
-  assert.equal(claims.sub, stored.rows[0].id_usuario);
-  assert.equal(claims.role, 'ADMINISTRADOR');
-  const profile = await request(app).get('/api/auth/me').set(auth(login.body.data.token));
-  assert.equal(profile.status, 200);
-  assert.equal(profile.body.data.rol, 'ADMINISTRADOR');
-  assert.equal((await request(app).get('/api/usuarios').set(auth(login.body.data.token))).status, 200);
-
-  const wrongPassword = await request(app).post('/api/auth/login').send({ login: 'admin123@gmail.com', password: 'WrongDemoPass123!' });
-  assert.equal(wrongPassword.status, 401);
-  assert.equal(wrongPassword.body.code, 'INVALID_CREDENTIALS');
-  const missingEmail = await request(app).post('/api/auth/login').send({ login: 'missing@example.test', password });
-  assert.equal(missingEmail.status, 401);
-  assert.equal(missingEmail.body.code, 'INVALID_CREDENTIALS');
-  const emptyFields = await request(app).post('/api/auth/login').send({ login: '', password: '' });
-  assert.equal(emptyFields.status, 422);
+  assert.equal((await request(app).post('/api/auth/login').send({ login: 'admin123@gmail.com', password })).status, 404);
+  assert.equal((await pool.query('SELECT auth_user_id FROM usuario WHERE correo=$1', ['admin123@gmail.com'])).rows[0].auth_user_id, null);
 
   const updated = await seedLoginDemoUser(pool, { password: 'UpdatedDemoTest123!', nodeEnv: 'test' });
   assert.equal(updated.action, 'updated');
@@ -161,17 +247,17 @@ test('cuenta login demo se crea y repara solo por correo con hash, JWT y rol adm
 
 });
 
-test('alta de usuario persiste bcrypt en PostgreSQL y permite iniciar sesión', async () => {
+test('alta administrativa crea usuario en Auth y persiste su perfil vinculado', async () => {
   const created = await request(app).post('/api/usuarios').set(auth(tokens.admin)).send({
-    roleId: 2, name: 'Prueba', surname: 'Local', username: 'alta-prueba', password: 'StrongTest123!',
+    roleId: 2, name: 'Prueba', surname: 'Local', email: 'alta-prueba@example.test', username: 'alta-prueba', password: 'StrongTest123!',
   });
   assert.equal(created.status, 201);
   assert.equal(Object.hasOwn(created.body.data, 'contrasena_hash'), false);
   const stored = await pool.query('SELECT contrasena_hash FROM usuario WHERE usuario=$1', ['alta-prueba']);
-  assert.notEqual(stored.rows[0].contrasena_hash, 'StrongTest123!');
-  assert.match(stored.rows[0].contrasena_hash, /^\$2[aby]\$/);
-  const login = await request(app).post('/api/auth/login').send({ login: 'alta-prueba', password: 'StrongTest123!' });
-  assert.equal(login.status, 200);
+  assert.equal(stored.rows[0].contrasena_hash, 'SUPABASE_AUTH_ONLY');
+  const profile = await pool.query('SELECT auth_user_id,id_rol FROM usuario WHERE usuario=$1', ['alta-prueba']);
+  assert.ok(profile.rows[0].auth_user_id);
+  assert.equal(profile.rows[0].id_rol, 2);
 });
 
 test('categorías y productos se crean, relacionan, consultan y actualizan con permisos', async () => {
