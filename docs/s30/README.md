@@ -17,10 +17,9 @@ Estado documental y evidencias locales actualizados el 2026-12-12. E04 quedó co
 - El flujo principal verificó una venta pagada de S/ 11.80, un pago, una boleta y un movimiento de salida. La evidencia SQL también registra stock final 2 después de escenarios negativos; el stock inmediatamente tras la venta principal fue 4.
 - El entorno aislado conservó 12 perfiles ficticios de Auth y dos borradores `EN_PROCESO` residuales. No se limpiaron ni se alteraron credenciales.
 - Las suites automatizadas usan `pg-mem` y mocks según el artefacto; no se presentan como E2E.
-- Corepack tuvo problemas de permisos y acceso a caché/registro. Se ejecutaron los binarios equivalentes disponibles, no una instalación nueva.
+- El registro histórico de E03 consigna problemas iniciales de Corepack/caché y la ejecución de binarios disponibles. Para E04 se instaló desde clon limpio con lockfiles frozen y la suite volvió a ejecutarse con Corepack; ver el [informe E04](evidence/E04-validacion-clon-limpio.md).
 - El build terminó correctamente con advertencia de tamaño de bundle.
 - E04 se validó desde `D:\VALIDACION-NOVA-MARKET` en el commit base `6c4f04666467a88cdc7f7be5757d263758c49c31`: migraciones, Auth, flujo POS, persistencia PostgreSQL, suites, smoke y build. El [informe E04](evidence/E04-validacion-clon-limpio.md) distingue cada evidencia y las incidencias.
 - E06 queda abierto hasta que un revisor real complete nombre, fecha, versión, hallazgos y veredicto.
 
 La [matriz](MATRIZ-TRAZABILIDAD.md) reúne requisito, implementación, prueba y evidencia. El [índice de evidencias](evidence/README.md) describe el origen de cada archivo. Las matrices y ADR S28/S29 permanecen como documentos históricos sin cambios.
-La documentacion de E04 ya incluye clonacion PowerShell, puertos coherentes y configuracion local. Sigue sin aprobarse: hay que publicar un commit que incluya `backend/database/migrations/004_sales_payment_idempotency.sql` y completar la instalacion desde ese clon limpio.
