@@ -1,0 +1,63 @@
+{
+  "queryResult": {
+    "sale_id": "3",
+    "sale_status": "PAGADA",
+    "total": "11.80",
+    "cashier_email": "pos.e2e.1797053662234.665383@example.test",
+    "cash_register": "Emxjzco46",
+    "quantity": 1,
+    "unit_price": "11.80",
+    "subtotal": "11.80",
+    "id_pago": "1",
+    "payment_amount": "11.80",
+    "metodo_pago": "EFECTIVO",
+    "payment_status": "APROBADO",
+    "id_comprobante": "1",
+    "receipt_type": "BOLETA",
+    "serie": "B099",
+    "numero": "00000001",
+    "receipt_total": "11.80",
+    "stock_actual": 4,
+    "stock_movements": "1",
+    "idempotency_key_present": true
+  },
+  "counts": {
+    "main_payment_count": "1",
+    "main_receipt_count": "1",
+    "detail_count": "1",
+    "movement_count": "1",
+    "idempotency_key_count": "1",
+    "current_stock": 2
+  },
+  "negative": {
+    "unauthenticated": {
+      "http": 401,
+      "expected": 401,
+      "status": "VERIFICADO"
+    },
+    "idempotencyReusedDifferentContent": {
+      "http": 409,
+      "code": "IDEMPOTENCY_KEY_REUSED",
+      "paymentCount": 1,
+      "status": "VERIFICADO"
+    },
+    "unpaidSaleReceipt": {
+      "http": 409,
+      "code": "SALE_NOT_PAID",
+      "receiptCount": 0,
+      "status": "VERIFICADO"
+    },
+    "cancelSaleWithApprovedPayment": {
+      "http": 409,
+      "code": "SALE_HAS_PAYMENT",
+      "saleStatus": "EN_PROCESO",
+      "status": "VERIFICADO"
+    },
+    "foreignSaleReceipt": {
+      "http": 404,
+      "code": "SALE_NOT_FOUND",
+      "receiptCount": 0,
+      "status": "VERIFICADO"
+    }
+  }
+}

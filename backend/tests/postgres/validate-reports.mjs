@@ -28,7 +28,13 @@ async function applyMigrations() {
     aplicado_en TIMESTAMP NOT NULL DEFAULT NOW()
   )`);
 
-  const files = (await fs.readdir(migrationsDir)).filter((name) => name.endsWith('.sql')).sort();
+  // This isolated PostgreSQL service does not run Supabase Auth, so migration 003
+  // is intentionally excluded. Keep 004 because report tests share the full app schema.
+  const files = [
+    '001_initial_schema.sql',
+    '002_support_functions.sql',
+    '004_sales_payment_idempotency.sql',
+  ];
   for (const name of files) {
     const exists = await pool.query('SELECT 1 FROM schema_migration WHERE nombre=$1', [name]);
     if (exists.rowCount) continue;

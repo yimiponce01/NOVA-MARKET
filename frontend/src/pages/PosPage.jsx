@@ -4,6 +4,9 @@ import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../compon
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
 
+const ACTIVE_SALE_KEY = 'nova-market-pos-active-sale';
+const paymentKeyFor = (saleId) => `nova-market-pos-payment-${saleId}`;
+
 export default function PosPage() {
   const api = useApi();
   const [cash, setCash] = useState({ loading: true, data: null, error: '' });
@@ -15,11 +18,24 @@ export default function PosPage() {
   const [receiptType, setReceiptType] = useState('BOLETA');
   const [client, setClient] = useState({ name: '', dni: '', ruc: '' });
   const [busy, setBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
   const [toast, setToast] = useState({ message: '', type: 'success' });
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
     window.setTimeout(() => setToast({ message: '', type }), 3000);
+  };
+
+  const saveSale = (value) => {
+    setSale(value);
+    if (value) localStorage.setItem(ACTIVE_SALE_KEY, String(value.id));
+  };
+
+  const clearSale = (saleId) => {
+    localStorage.removeItem(ACTIVE_SALE_KEY);
+    if (saleId != null) localStorage.removeItem(paymentKeyFor(saleId));
+    setSale(null);
+    setPayment(false);
   };
 
   const load = async () => {
@@ -28,6 +44,31 @@ export default function PosPage() {
       const [cashState, catalog] = await Promise.all([api('/caja/estado'), api('/productos')]);
       setCash({ loading: false, data: cashState, error: '' });
       setProducts(catalog);
+      const savedSaleId = localStorage.getItem(ACTIVE_SALE_KEY);
+      if (savedSaleId) {
+        try {
+          if (!/^\d+$/.test(savedSaleId) || Number(savedSaleId) <= 0) throw new Error('ID de venta local inválido.');
+          const recovered = await api(`/ventas/${savedSaleId}`);
+          if (recovered.receipt) {
+            clearSale(recovered.id);
+            notify(`La venta ${recovered.id} ya está completada con comprobante ${recovered.receipt.serie}-${recovered.receipt.numero}.`);
+          } else if (recovered.status === 'ANULADA') {
+            clearSale(recovered.id);
+            notify(`La venta ${recovered.id} estaba anulada.`, 'error');
+          } else {
+            saveSale(recovered);
+            if (recovered.status === 'PAGADA') notify('La venta está pagada; falta emitir su comprobante.', 'error');
+          }
+          setRecoveryError('');
+        } catch (error) {
+          if (error.status === 404 || error.message === 'ID de venta local inválido.') {
+            clearSale(savedSaleId);
+            setRecoveryError('');
+          } else {
+            setRecoveryError(`No se pudo recuperar la venta ${savedSaleId}. Reintenta la consulta antes de iniciar otra venta.`);
+          }
+        }
+      }
     } catch (error) { setCash({ loading: false, data: null, error: error.message }); }
   };
   useEffect(() => { load(); }, []);
@@ -41,9 +82,10 @@ export default function PosPage() {
 
   const ensureSale = async () => {
     if (sale) return sale;
+    if (recoveryError) throw new Error('Recupera la venta pendiente antes de iniciar otra.');
     if (!cash.data) throw new Error('Debes abrir la caja antes de iniciar una venta.');
     const created = await api('/ventas', { method: 'POST', body: { cashRegisterId: cash.data.cashRegisterId } });
-    setSale(created);
+    saveSale(created);
     return created;
   };
 
@@ -53,7 +95,7 @@ export default function PosPage() {
     try {
       const current = await ensureSale();
       const updated = await api(`/ventas/${current.id}/items`, { method: 'POST', body: { productId: product.id, quantity } });
-      setSale(updated); setQuery(''); notify(`${product.name} actualizado.`);
+      saveSale(updated); setQuery(''); notify(`${product.name} actualizado.`);
     } catch (error) { notify(error.message, 'error'); }
     finally { setBusy(false); }
   };
@@ -61,13 +103,13 @@ export default function PosPage() {
   const remove = async (item) => {
     try {
       const updated = await api(`/ventas/${sale.id}/items/${item.id}`, { method: 'DELETE' });
-      setSale(updated);
+      saveSale(updated);
     } catch (error) { notify(error.message, 'error'); }
   };
 
   const cancel = async () => {
     if (!sale) return;
-    try { await api(`/ventas/${sale.id}/anular`, { method: 'POST' }); setSale(null); notify('Venta anulada sin afectar inventario.'); }
+    try { await api(`/ventas/${sale.id}/anular`, { method: 'POST' }); clearSale(sale.id); notify('Venta anulada sin afectar inventario.'); }
     catch (error) { notify(error.message, 'error'); }
   };
 
@@ -75,39 +117,78 @@ export default function PosPage() {
     if (!validDocument) return;
     setBusy(true);
     try {
-      const amount = sale.pending;
-      await api(`/ventas/${sale.id}/pagos`, { method: 'POST', body: { method: 'EFECTIVO', amount, receivedAmount: Number(received) } });
-      await api(`/ventas/${sale.id}/confirmar`, { method: 'POST' });
+      let current = sale;
+      if (current.status === 'EN_PROCESO' && current.pending > 0.001) {
+        const storageKey = paymentKeyFor(current.id);
+        let idempotencyKey = localStorage.getItem(storageKey);
+        if (!idempotencyKey) {
+          idempotencyKey = crypto.randomUUID();
+          localStorage.setItem(storageKey, idempotencyKey);
+        }
+        const amount = current.pending;
+        await api(`/ventas/${current.id}/pagos`, {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idempotencyKey },
+          body: { method: 'EFECTIVO', amount, receivedAmount: Number(received) },
+        });
+        current = await api(`/ventas/${current.id}`);
+        saveSale(current);
+      }
+      if (current.status === 'EN_PROCESO') {
+        current = await api(`/ventas/${current.id}/confirmar`, { method: 'POST' });
+        saveSale(current);
+      }
+      if (current.status !== 'PAGADA') throw new Error('La venta no quedó confirmada. Consulta su estado antes de continuar.');
       const clientData = hasClient
         ? { name: client.name.trim(), ...(receiptType === 'FACTURA' ? { ruc: client.ruc } : client.dni ? { dni: client.dni } : {}) }
         : null;
-      const receipt = await api('/comprobantes', { method: 'POST', body: { saleId: sale.id, type: receiptType, client: clientData } });
-      setPayment(false); setSale(null); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
-      notify(`Venta confirmada. ${receiptType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
+      const receipt = current.receipt || await api('/comprobantes', {
+        method: 'POST', body: { saleId: current.id, type: receiptType, client: clientData },
+      });
+      clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
+      const issuedType = receipt.type || receipt.tipo || receiptType;
+      notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
       const catalog = await api('/productos'); setProducts(catalog);
-    } catch (error) { notify(error.message, 'error'); }
+      setRecoveryError('');
+    } catch (error) {
+      try {
+        const current = await api(`/ventas/${sale.id}`);
+        saveSale(current);
+      if (current.receipt) {
+          clearSale(current.id);
+          setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
+          notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);
+          return;
+        }
+        if (current.status === 'PAGADA') setPayment(true);
+      } catch {
+        setRecoveryError(`No se pudo confirmar el estado de la venta ${sale.id}. Conservamos su identificador para reintentar la recuperación.`);
+      }
+      notify(error.message, 'error');
+    }
     finally { setBusy(false); }
   };
 
   return <PageState loading={cash.loading} error={cash.error} onRetry={load}><div className="pos-layout">
     <section className="pos-main">
+      {recoveryError && <InlineMessage type="error">{recoveryError}<Button variant="secondary" onClick={load}>Retry recovery</Button></InlineMessage>}
       {!cash.data && <InlineMessage type="error">La caja está cerrada. Abre un turno desde “Apertura / cierre” antes de vender.</InlineMessage>}
       <section className="panel product-search"><label>Buscar por código o nombre<div className="input-icon"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Escanea o escribe un producto" /></div></label>
-        {query && <div className="search-results">{filtered.length ? filtered.map((product) => <button key={product.id} disabled={product.status === 'AGOTADO' || busy} onClick={() => setItem(product, 1)}><span><strong>{product.name}</strong><small>{product.code} · Stock {product.stock}</small></span><b>{money(product.price)}</b></button>) : <p>El producto no se encuentra registrado.</p>}</div>}
+        {query && <div className="search-results">{filtered.length ? filtered.map((product) => <button key={product.id} disabled={product.status === 'AGOTADO' || busy || Boolean(recoveryError) || sale?.paid > 0} onClick={() => setItem(product, 1)}><span><strong>{product.name}</strong><small>{product.code} · Stock {product.stock}</small></span><b>{money(product.price)}</b></button>) : <p>El producto no se encuentra registrado.</p>}</div>}
       </section>
-      <section className="panel cart-panel"><div className="panel-heading"><div><h3>Venta en curso</h3><p>{sale ? `Venta N.º ${sale.id}` : 'Agrega el primer producto para iniciar'}</p></div>{sale && <Button variant="danger-ghost" onClick={cancel}><Trash2 />Cancelar venta</Button>}</div>
+      <section className="panel cart-panel">{sale?.status === 'EN_PROCESO' && sale.paid > 0 && <InlineMessage type="info">La venta tiene un pago aprobado y no se puede anular. Continúa la confirmación.</InlineMessage>}<div className="panel-heading"><div><h3>{sale?.status === 'PAGADA' ? 'Venta pagada' : 'Venta en curso'}</h3><p>{sale ? `Venta N.º ${sale.id}` : 'Agrega el primer producto para iniciar'}</p></div>{sale?.status === 'EN_PROCESO' && <Button variant="danger-ghost" disabled={busy || sale.paid > 0} onClick={cancel}><Trash2 />Cancelar venta</Button>}</div>
         <div className="table-scroll"><table><thead><tr><th>Producto</th><th>Código</th><th>Cantidad</th><th>P. unit.</th><th>Subtotal</th><th /></tr></thead><tbody>{sale?.items?.map((item) => {
           const product = products.find((entry) => entry.id === item.productId) || item;
-          return <tr key={item.id}><td><strong>{item.nombre}</strong><small>{product.category}</small></td><td className="mono">{item.code}</td><td><div className="stepper"><button disabled={busy} onClick={() => setItem(product, item.quantity - 1)}><Minus /></button><span>{item.quantity}</span><button disabled={busy} onClick={() => setItem(product, item.quantity + 1)}><Plus /></button></div></td><td>{money(item.price)}</td><td><strong>{money(item.subtotal)}</strong></td><td><button className="icon-btn danger" onClick={() => remove(item)}><Trash2 /></button></td></tr>;
+          return <tr key={item.id}><td><strong>{item.nombre}</strong><small>{product.category}</small></td><td className="mono">{item.code}</td><td><div className="stepper"><button disabled={busy || sale.status !== 'EN_PROCESO' || sale.paid > 0} onClick={() => setItem(product, item.quantity - 1)}><Minus /></button><span>{item.quantity}</span><button disabled={busy || sale.status !== 'EN_PROCESO' || sale.paid > 0} onClick={() => setItem(product, item.quantity + 1)}><Plus /></button></div></td><td>{money(item.price)}</td><td><strong>{money(item.subtotal)}</strong></td><td>{sale.status === 'EN_PROCESO' && sale.paid <= 0 && <button className="icon-btn danger" disabled={busy} onClick={() => remove(item)}><Trash2 /></button>}</td></tr>;
         })}</tbody></table></div>
         {!sale?.items?.length && <div className="empty-state"><ShoppingCart /><h3>La venta está vacía</h3><p>Busca un producto para comenzar.</p></div>}
       </section>
     </section>
-    <aside className="pos-summary"><section className="panel total-card"><div className="panel-heading"><div><h3>Resumen de venta</h3><p>IGV configurado: 18%</p></div>{sale && <Badge tone="info">V-{sale.id}</Badge>}</div><dl><div><dt>Ítems</dt><dd>{sale?.items?.reduce((sum, item) => sum + item.quantity, 0) || 0}</dd></div><div><dt>Op. gravada</dt><dd>{money(sale?.taxable)}</dd></div><div><dt>IGV</dt><dd>{money(sale?.tax)}</dd></div></dl><div className="grand-total"><span>Total a cobrar</span><strong>{money(sale?.total)}</strong></div><Button className="btn-full btn-large" disabled={!sale?.items?.length || !cash.data} onClick={() => { setReceived(String(sale.total.toFixed(2))); setPayment(true); }}><WalletCards />Cobrar ahora</Button>
+    <aside className="pos-summary"><section className="panel total-card"><div className="panel-heading"><div><h3>Resumen de venta</h3><p>IGV configurado: 18%</p></div>{sale && <Badge tone="info">V-{sale.id}</Badge>}</div><dl><div><dt>Ítems</dt><dd>{sale?.items?.reduce((sum, item) => sum + item.quantity, 0) || 0}</dd></div><div><dt>Op. gravada</dt><dd>{money(sale?.taxable)}</dd></div><div><dt>IGV</dt><dd>{money(sale?.tax)}</dd></div></dl><div className="grand-total"><span>{sale?.status === 'PAGADA' ? 'Total pagado' : 'Total a cobrar'}</span><strong>{money(sale?.total)}</strong></div>{sale?.status === 'EN_PROCESO' && <Button className="btn-full btn-large" disabled={!sale.items?.length || (!cash.data && sale.paid <= 0) || busy} onClick={() => { setReceived(String(sale.pending.toFixed(2))); setPayment(true); }}><WalletCards />{sale.paid > 0 ? 'Continuar pago' : 'Cobrar ahora'}</Button>}{sale?.status === 'PAGADA' && !sale.receipt && <Button className="btn-full btn-large" disabled={busy} onClick={() => setPayment(true)}>Emitir comprobante pendiente</Button>}{sale?.status === 'PAGADA' && sale.receipt && <InlineMessage type="success">Comprobante {sale.receipt.serie}-{sale.receipt.numero} emitido.</InlineMessage>}
       <InlineMessage type="info">Tarjeta, Yape y Plin permanecen deshabilitados hasta configurar una integración financiera real.</InlineMessage></section></aside>
-    {payment && <Modal title="Procesar pago" subtitle={`Venta N.º ${sale.id}`} onClose={() => setPayment(false)}>
-      <div className="payment-total"><span>Total a cobrar</span><strong>{money(sale.total)}</strong></div>
-      <div className="method-grid"><button className="selected"><span>EFECTIVO</span><Check /></button><button disabled>TARJETA</button><button disabled>YAPE</button><button disabled>PLIN</button></div>
+    {payment && sale && <Modal title={sale.status === 'PAGADA' ? 'Emitir comprobante pendiente' : 'Procesar pago'} subtitle={`Venta N.º ${sale.id}`} onClose={() => setPayment(false)}>
+      {sale.status === 'EN_PROCESO' && <><div className="payment-total"><span>Saldo pendiente</span><strong>{money(sale.pending)}</strong></div>
+      <div className="method-grid"><button className="selected"><span>EFECTIVO</span><Check /></button><button disabled>TARJETA</button><button disabled>YAPE</button><button disabled>PLIN</button></div></>}
       <label>Tipo de comprobante<select value={receiptType} onChange={(event) => setReceiptType(event.target.value)}><option value="BOLETA">Boleta</option><option value="FACTURA">Factura</option></select></label>
       <label>{receiptType === 'FACTURA' ? 'Razón social' : 'Nombre del cliente (opcional)'}<input value={client.name} onChange={(event) => setClient({ ...client, name: event.target.value })} maxLength={100} /></label>
       {receiptType === 'FACTURA'
@@ -115,10 +196,10 @@ export default function PosPage() {
         : <label>DNI (opcional, 8 dígitos)<input inputMode="numeric" value={client.dni} onChange={(event) => setClient({ ...client, dni: event.target.value.replace(/\D/g, '').slice(0, 8) })} /></label>}
       {receiptType === 'FACTURA' && !validDocument && <InlineMessage type="error">La factura requiere razón social y RUC de 11 dígitos.</InlineMessage>}
       {receiptType === 'BOLETA' && client.dni && client.dni.length !== 8 && <InlineMessage type="error">El DNI debe tener 8 dígitos.</InlineMessage>}
-      <label>Monto recibido<div className="money-input"><span>S/</span><input type="number" min={sale.total} step=".1" value={received} onChange={(event) => setReceived(event.target.value)} /></div></label>
-      {Number(received) < sale.total && <InlineMessage type="error">Falta {money(sale.total - Number(received || 0))} para cubrir la venta.</InlineMessage>}
-      <div className="payment-result"><span>Vuelto a entregar</span><strong>{money(Math.max(0, Number(received || 0) - sale.total))}</strong></div>
-      <div className="modal-actions"><Button variant="secondary" onClick={() => setPayment(false)}>Cancelar</Button><Button disabled={busy || Number(received) < sale.total || !validDocument} onClick={payAndConfirm}>Confirmar y emitir {receiptType === 'FACTURA' ? 'factura' : 'boleta'}</Button></div>
+      {sale.status === 'EN_PROCESO' && <><label>Monto recibido<div className="money-input"><span>S/</span><input type="number" min={sale.pending} step=".1" value={received} onChange={(event) => setReceived(event.target.value)} /></div></label>
+      {Number(received) < sale.pending && <InlineMessage type="error">Falta {money(sale.pending - Number(received || 0))} para cubrir la venta.</InlineMessage>}
+      <div className="payment-result"><span>Vuelto a entregar</span><strong>{money(Math.max(0, Number(received || 0) - sale.pending))}</strong></div></>}
+      <div className="modal-actions"><Button variant="secondary" onClick={() => setPayment(false)}>Cerrar</Button><Button disabled={busy || (sale.status === 'EN_PROCESO' && Number(received) < sale.pending) || !validDocument} onClick={payAndConfirm}>{sale.status === 'PAGADA' ? 'Emitir comprobante' : 'Confirmar y emitir'} {receiptType === 'FACTURA' ? 'factura' : 'boleta'}</Button></div>
     </Modal>}
     <Toast {...toast} />
   </div></PageState>;

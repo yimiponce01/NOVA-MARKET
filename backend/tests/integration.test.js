@@ -27,11 +27,13 @@ before(async () => {
   pool = new adapter.Pool();
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
   await pool.query('ALTER TABLE usuario ADD COLUMN auth_user_id VARCHAR(36)');
+  await pool.query(await fs.readFile(new URL('../database/migrations/004_sales_payment_idempotency.sql', import.meta.url), 'utf8'));
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
   const workerRole = await pool.query("INSERT INTO rol(nombre,descripcion,estado) VALUES ('TRABAJADOR','Trabajador','ACTIVO') RETURNING id_rol");
+  const cashierRole = await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'");
   const seededUsers = (await pool.query('SELECT id_usuario,usuario,correo FROM usuario ORDER BY id_usuario')).rows;
   for (const [i, user] of seededUsers.entries()) {
     const id = `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
@@ -42,6 +44,11 @@ before(async () => {
   await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash,estado,auth_user_id)
     VALUES ($1,'Trabajador','Prueba','worker@example.test','worker','SUPABASE_AUTH_ONLY','ACTIVO',$2)`, [workerRole.rows[0].id_rol, workerAuthId]);
   authIdentities.set('valid-worker', { id: workerAuthId, email: 'worker@example.test' });
+  const secondCashierAuthId = '00000000-0000-4000-8000-777777777777';
+  await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash,estado,auth_user_id)
+    VALUES ($1,'Segunda','Cajera','second-cashier@example.test','secondcashier','SUPABASE_AUTH_ONLY','ACTIVO',$2)`,
+  [cashierRole.rows[0].id_rol, secondCashierAuthId]);
+  authIdentities.set('valid-secondcashier', { id: secondCashierAuthId, email: 'second-cashier@example.test' });
   globalThis.fetch = async (url, options = {}) => {
     if (String(url).endsWith('/auth/v1/user')) {
       const token = options.headers?.Authorization?.replace(/^Bearer\s+/i, '');
@@ -75,6 +82,7 @@ before(async () => {
     warehouse: await login('lperez'),
     inventory: await login('jtorres'),
     worker: await login('worker'),
+    secondCashier: 'valid-secondcashier',
   };
   ids = {
     rice: (await pool.query(`SELECT id_producto FROM producto WHERE codigo_barra='7750000000123'`)).rows[0].id_producto,
@@ -87,12 +95,63 @@ after(async () => pool?.end());
 
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
 
+async function withTransactionQueryFailure(fragment, work) {
+  const originalConnect = pool.connect.bind(pool);
+  let injected = false;
+  pool.connect = async (...args) => {
+    const client = await originalConnect(...args);
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, ...queryArgs) => {
+      if (!injected && String(sql).includes(fragment)) {
+        injected = true;
+        const error = new Error('simulated isolated-test database failure');
+        error.code = 'TEST_SIMULATED_FAILURE';
+        throw error;
+      }
+      return originalQuery(sql, ...queryArgs);
+    };
+    return client;
+  };
+  try {
+    return await work();
+  } finally {
+    pool.connect = originalConnect;
+    assert.equal(injected, true, `failure injection did not match: ${fragment}`);
+  }
+}
+
+async function createDraftSale() {
+  const cashierId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='mlopez'")).rows[0].id_usuario;
+  const openShift = await pool.query("SELECT 1 FROM cierre_caja WHERE id_caja=1 AND id_usuario=$1 AND estado='ABIERTA'", [cashierId]);
+  if (!openShift.rowCount) {
+    const opened = await request(app).post('/api/caja/apertura').set(auth(tokens.cashier))
+      .send({ cashRegisterId: 1, initialAmount: 200 });
+    assert.equal(opened.status, 201);
+  }
+  const created = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
+  assert.equal(created.status, 201);
+  const sale = await request(app).post(`/api/ventas/${created.body.data.id}/items`).set(auth(tokens.cashier))
+    .send({ productId: ids.rice, quantity: 1 });
+  assert.equal(sale.status, 200);
+  return sale.body.data;
+}
+
 test('health usa el contrato uniforme', async () => {
   const response = await request(app).get('/api/health');
   assert.equal(response.status, 200);
   assert.equal(response.body.success, true);
   assert.equal(response.body.data.status, 'running');
   assert.equal(response.body.data.database, 'connected');
+});
+
+test('CORS permite el encabezado Idempotency-Key que requiere el pago del POS', async () => {
+  const response = await request(app).options('/api/ventas/1/pagos')
+    .set('Origin', 'http://localhost:5173')
+    .set('Access-Control-Request-Method', 'POST')
+    .set('Access-Control-Request-Headers', 'authorization,content-type,idempotency-key');
+  assert.equal(response.status, 204);
+  assert.equal(response.headers['access-control-allow-origin'], 'http://localhost:5173');
+  assert.match(response.headers['access-control-allow-headers'], /Idempotency-Key/i);
 });
 
 test('login propio fue retirado, tokens arbitrarios fallan y rutas privadas requieren Supabase Auth', async () => {
@@ -317,15 +376,18 @@ test('flujo completo de apertura, venta, pago, inventario, comprobante y cierre'
   assert.equal(noStock.status, 409);
 
   const external = await request(app).post(`/api/ventas/${saleId}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', '00000000-0000-4000-8000-000000000001')
     .send({ method: 'YAPE', amount: 24.9, reference: 'demo' });
   assert.equal(external.status, 503);
   assert.equal(external.body.code, 'INTEGRATION_NOT_CONFIGURED');
 
   const insufficient = await request(app).post(`/api/ventas/${saleId}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', '00000000-0000-4000-8000-000000000002')
     .send({ method: 'EFECTIVO', amount: 24.9, receivedAmount: 20 });
   assert.equal(insufficient.status, 422);
 
   const paid = await request(app).post(`/api/ventas/${saleId}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', '00000000-0000-4000-8000-000000000003')
     .send({ method: 'EFECTIVO', amount: 24.9, receivedAmount: 30 });
   assert.equal(paid.status, 201);
   assert.equal(paid.body.data.change, 5.1);
@@ -444,4 +506,194 @@ test('auditoría contiene operaciones críticas ejecutadas', async () => {
   assert.ok(actions.includes('VENTA_CONFIRMADA'));
   assert.ok(actions.includes('CIERRE_CAJA'));
   assert.ok(actions.includes('MERCADERIA_RECEPCIONADA'));
+});
+
+test('cajero emite comprobante de su propia venta pagada', async () => {
+  const cashierId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='mlopez'")).rows[0].id_usuario;
+  const sale = await pool.query(
+    "INSERT INTO venta(id_usuario,id_caja,total,estado) VALUES ($1,1,12.50,'PAGADA') RETURNING id_venta",
+    [cashierId],
+  );
+  const saleId = sale.rows[0].id_venta;
+
+  const response = await request(app).post('/api/comprobantes').set(auth(tokens.cashier))
+    .send({ saleId, type: 'BOLETA', client: null });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.data.estado, 'GENERADO');
+  const persisted = await pool.query('SELECT id_venta FROM comprobante WHERE id_comprobante=$1', [response.body.data.id_comprobante]);
+  assert.equal(persisted.rows[0].id_venta, saleId);
+});
+
+test('cajero no puede emitir comprobante para la venta de otro cajero', async () => {
+  const otherCashierId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='secondcashier'")).rows[0].id_usuario;
+  const sale = await pool.query(
+    "INSERT INTO venta(id_usuario,id_caja,total,estado) VALUES ($1,1,15.00,'PAGADA') RETURNING id_venta",
+    [otherCashierId],
+  );
+  const saleId = sale.rows[0].id_venta;
+
+  const response = await request(app).post('/api/comprobantes').set(auth(tokens.cashier))
+    .send({ saleId, type: 'BOLETA', client: null });
+
+  assert.equal(response.status, 404);
+  assert.equal(response.body.code, 'SALE_NOT_FOUND');
+  assert.equal((await pool.query('SELECT 1 FROM comprobante WHERE id_venta=$1', [saleId])).rowCount, 0);
+});
+
+test('no emite comprobante para una venta inexistente ni para una venta no pagada', async () => {
+  const cashierId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='mlopez'")).rows[0].id_usuario;
+  const unpaid = await pool.query(
+    "INSERT INTO venta(id_usuario,id_caja,total,estado) VALUES ($1,1,15.00,'EN_PROCESO') RETURNING id_venta",
+    [cashierId],
+  );
+  const receiptsBeforeMissing = (await pool.query('SELECT count(*)::int AS count FROM comprobante')).rows[0].count;
+  const missing = await request(app).post('/api/comprobantes').set(auth(tokens.cashier))
+    .send({ saleId: 999999999, type: 'BOLETA', client: null });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.code, 'SALE_NOT_FOUND');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM comprobante')).rows[0].count, receiptsBeforeMissing);
+
+  const notPaid = await request(app).post('/api/comprobantes').set(auth(tokens.cashier))
+    .send({ saleId: unpaid.rows[0].id_venta, type: 'BOLETA', client: null });
+  assert.equal(notPaid.status, 409);
+  assert.equal(notPaid.body.code, 'SALE_NOT_PAID');
+  assert.equal((await pool.query('SELECT 1 FROM comprobante WHERE id_venta=$1', [unpaid.rows[0].id_venta])).rowCount, 0);
+});
+
+test('administrador conserva los permisos actuales de consulta y no obtiene permiso de emisión', async () => {
+  const cashierId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='mlopez'")).rows[0].id_usuario;
+  const sale = await pool.query(
+    "INSERT INTO venta(id_usuario,id_caja,total,estado) VALUES ($1,1,20.00,'PAGADA') RETURNING id_venta",
+    [cashierId],
+  );
+  const receipt = await pool.query(
+    "INSERT INTO comprobante(id_venta,tipo,serie,numero,monto_total,estado) VALUES ($1,'BOLETA','T001','00009998',20.00,'GENERADO') RETURNING id_comprobante",
+    [sale.rows[0].id_venta],
+  );
+
+  assert.equal((await request(app).get('/api/comprobantes').set(auth(tokens.admin))).status, 200);
+  assert.equal((await request(app).get(`/api/comprobantes/${receipt.rows[0].id_comprobante}`).set(auth(tokens.admin))).status, 200);
+  const forbidden = await request(app).post('/api/comprobantes').set(auth(tokens.admin))
+    .send({ saleId: sale.rows[0].id_venta, type: 'BOLETA', client: null });
+  assert.equal(forbidden.status, 403);
+  assert.equal(forbidden.body.code, 'FORBIDDEN');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM comprobante WHERE id_venta=$1', [sale.rows[0].id_venta])).rows[0].count, 1);
+});
+
+test('pago fallido puede reintentarse con la misma clave sin duplicar el pago', async () => {
+  const sale = await createDraftSale();
+  const key = '00000000-0000-4000-8000-000000000011';
+  const paymentBody = { method: 'EFECTIVO', amount: sale.total, receivedAmount: sale.total };
+
+  const failed = await withTransactionQueryFailure('INSERT INTO pago', () => request(app)
+    .post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier)).set('Idempotency-Key', key).send(paymentBody));
+  assert.equal(failed.status, 500);
+  assert.equal((await pool.query('SELECT 1 FROM pago WHERE id_venta=$1', [sale.id])).rowCount, 0);
+
+  const retried = await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', key).send(paymentBody);
+  const repeated = await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', key).send(paymentBody);
+  const conflictingReplay = await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', key).send({ ...paymentBody, amount: sale.total - 1 });
+  assert.equal(retried.status, 201);
+  assert.equal(repeated.status, 201);
+  assert.equal(repeated.body.data.id, retried.body.data.id);
+  assert.equal(conflictingReplay.status, 409);
+  assert.equal(conflictingReplay.body.code, 'IDEMPOTENCY_KEY_REUSED');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM pago WHERE id_venta=$1', [sale.id])).rows[0].count, 1);
+  await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier)).expect(200);
+});
+
+test('fallo al confirmar revierte inventario y el reintento no duplica sus efectos', async () => {
+  const sale = await createDraftSale();
+  await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', '00000000-0000-4000-8000-000000000012')
+    .send({ method: 'EFECTIVO', amount: sale.total, receivedAmount: sale.total }).expect(201);
+  const before = (await pool.query('SELECT stock_actual FROM inventario WHERE id_producto=$1', [ids.rice])).rows[0].stock_actual;
+
+  const failed = await withTransactionQueryFailure('UPDATE inventario SET stock_actual', () => request(app)
+    .post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier)));
+  assert.equal(failed.status, 500);
+  assert.equal((await pool.query('SELECT estado FROM venta WHERE id_venta=$1', [sale.id])).rows[0].estado, 'EN_PROCESO');
+  assert.equal((await pool.query('SELECT stock_actual FROM inventario WHERE id_producto=$1', [ids.rice])).rows[0].stock_actual, before);
+  assert.equal((await pool.query("SELECT 1 FROM movimiento_inventario WHERE referencia=$1 AND tipo_movimiento='SALIDA_VENTA'", [`VENTA-${sale.id}`])).rowCount, 0);
+
+  const confirmed = await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier));
+  const repeated = await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier));
+  assert.equal(confirmed.status, 200);
+  assert.equal(repeated.status, 200);
+  assert.equal(confirmed.body.data.status, 'PAGADA');
+  assert.equal(repeated.body.data.status, 'PAGADA');
+  assert.equal((await pool.query('SELECT stock_actual FROM inventario WHERE id_producto=$1', [ids.rice])).rows[0].stock_actual, before - 1);
+  assert.equal((await pool.query("SELECT count(*)::int AS count FROM movimiento_inventario WHERE referencia=$1 AND tipo_movimiento='SALIDA_VENTA'", [`VENTA-${sale.id}`])).rows[0].count, 1);
+});
+
+test('fallo de emisión deja recuperar venta pagada y los reintentos no duplican comprobantes', async () => {
+  const sale = await createDraftSale();
+  await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', '00000000-0000-4000-8000-000000000013')
+    .send({ method: 'EFECTIVO', amount: sale.total, receivedAmount: sale.total }).expect(201);
+  await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier)).expect(200);
+
+  const failed = await withTransactionQueryFailure('INSERT INTO comprobante', () => request(app).post('/api/comprobantes')
+    .set(auth(tokens.cashier)).send({ saleId: sale.id, type: 'BOLETA', client: null }));
+  assert.equal(failed.status, 500);
+  assert.equal((await pool.query('SELECT 1 FROM comprobante WHERE id_venta=$1', [sale.id])).rowCount, 0);
+  const recovered = await request(app).get(`/api/ventas/${sale.id}`).set(auth(tokens.cashier));
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.body.data.status, 'PAGADA');
+  assert.equal(recovered.body.data.receipt, null);
+
+  const issued = await request(app).post('/api/comprobantes').set(auth(tokens.cashier))
+    .send({ saleId: sale.id, type: 'BOLETA', client: null });
+  const repeated = await request(app).post('/api/comprobantes').set(auth(tokens.cashier))
+    .send({ saleId: sale.id, type: 'BOLETA', client: null });
+  assert.equal(issued.status, 201);
+  assert.equal(repeated.status, 201);
+  assert.equal(repeated.body.data.id_comprobante, issued.body.data.id_comprobante);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM comprobante WHERE id_venta=$1', [sale.id])).rows[0].count, 1);
+  assert.ok((await request(app).get(`/api/ventas/${sale.id}`).set(auth(tokens.cashier))).body.data.receipt);
+});
+
+test('ventas con pagos aprobados no se pueden anular y la clave de pago es obligatoria', async () => {
+  const sale = await createDraftSale();
+  const missingKey = await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .send({ method: 'EFECTIVO', amount: sale.total, receivedAmount: sale.total });
+  assert.equal(missingKey.status, 400);
+  assert.equal(missingKey.body.code, 'IDEMPOTENCY_KEY_REQUIRED');
+  assert.equal((await pool.query('SELECT 1 FROM pago WHERE id_venta=$1', [sale.id])).rowCount, 0);
+
+  await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', '00000000-0000-4000-8000-000000000014')
+    .send({ method: 'EFECTIVO', amount: sale.total, receivedAmount: sale.total }).expect(201);
+  const cancelled = await request(app).post(`/api/ventas/${sale.id}/anular`).set(auth(tokens.cashier));
+  assert.equal(cancelled.status, 409);
+  assert.equal(cancelled.body.code, 'SALE_HAS_PAYMENT');
+  assert.equal((await pool.query('SELECT estado FROM venta WHERE id_venta=$1', [sale.id])).rows[0].estado, 'EN_PROCESO');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM pago WHERE id_venta=$1', [sale.id])).rows[0].count, 1);
+  const editPaidSale = await request(app).post(`/api/ventas/${sale.id}/items`).set(auth(tokens.cashier))
+    .send({ productId: ids.rice, quantity: 2 });
+  assert.equal(editPaidSale.status, 409);
+  assert.equal(editPaidSale.body.code, 'SALE_HAS_PAYMENT');
+  assert.equal((await pool.query('SELECT total FROM venta WHERE id_venta=$1', [sale.id])).rows[0].total, sale.total);
+
+  await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier)).expect(200);
+  const cancelPaid = await request(app).post(`/api/ventas/${sale.id}/anular`).set(auth(tokens.cashier));
+  assert.equal(cancelPaid.status, 409);
+  assert.equal(cancelPaid.body.code, 'SALE_NOT_EDITABLE');
+  assert.equal((await pool.query('SELECT estado FROM venta WHERE id_venta=$1', [sale.id])).rows[0].estado, 'PAGADA');
+});
+
+test('reintentar la creacion de una venta recupera el mismo borrador', async () => {
+  const sale = await createDraftSale();
+  const before = (await pool.query("SELECT count(*)::int AS count FROM venta WHERE id_usuario=(SELECT id_usuario FROM usuario WHERE usuario='mlopez') AND id_caja=1 AND estado='EN_PROCESO'")).rows[0].count;
+
+  const repeated = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
+  assert.equal(repeated.status, 201);
+  assert.equal(repeated.body.data.id, sale.id);
+  assert.equal((await pool.query("SELECT count(*)::int AS count FROM venta WHERE id_usuario=(SELECT id_usuario FROM usuario WHERE usuario='mlopez') AND id_caja=1 AND estado='EN_PROCESO'")).rows[0].count, before);
+
+  await request(app).post(`/api/ventas/${sale.id}/anular`).set(auth(tokens.cashier)).expect(200);
 });

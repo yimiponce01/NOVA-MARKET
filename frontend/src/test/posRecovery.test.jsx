@@ -1,0 +1,118 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
+vi.mock('../hooks/useApi.js', () => ({ useApi: () => apiMock }));
+
+import PosPage from '../pages/PosPage.jsx';
+
+const total = 24.9;
+const draft = (overrides = {}) => ({
+  id: 71,
+  status: 'EN_PROCESO',
+  total,
+  paid: 0,
+  pending: total,
+  taxable: 21.1,
+  tax: 3.8,
+  items: [{ id: 1, productId: 1, nombre: 'Arroz', code: 'A1', quantity: 1, price: total, subtotal: total }],
+  receipt: null,
+  ...overrides,
+});
+
+describe('recuperacion del POS', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    apiMock.mockReset();
+    vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000071');
+  });
+
+  it('recupera una venta pagada pendiente de comprobante sin volver a cobrar ni confirmar', async () => {
+    localStorage.setItem('nova-market-pos-active-sale', '71');
+    const paidSale = draft({ status: 'PAGADA', paid: total, pending: 0 });
+    const receipt = { id_comprobante: 9, type: 'BOLETA', serie: 'B001', numero: '00000009' };
+    apiMock.mockImplementation(async (path, options = {}) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [];
+      if (path === '/ventas/71') return paidSale;
+      if (path === '/comprobantes' && options.method === 'POST') return receipt;
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(<PosPage />);
+    await screen.findByRole('button', { name: /emitir comprobante pendiente/i });
+    fireEvent.click(screen.getByRole('button', { name: /emitir comprobante pendiente/i }));
+    fireEvent.click(screen.getByRole('button', { name: /emitir comprobante boleta/i }));
+
+    await waitFor(() => expect(localStorage.getItem('nova-market-pos-active-sale')).toBeNull());
+    expect(apiMock.mock.calls.some(([path]) => path.endsWith('/pagos'))).toBe(false);
+    expect(apiMock.mock.calls.some(([path]) => path.endsWith('/confirmar'))).toBe(false);
+    expect(apiMock.mock.calls.filter(([path]) => path === '/comprobantes').length).toBe(1);
+  });
+
+  it('conserva la clave de pago tras un error y completa el proceso sin repetir pagos ni efectos', async () => {
+    let paid = false;
+    let confirmed = false;
+    let receipt = null;
+    let failedPaymentResponse = false;
+    let failedReceiptResponse = false;
+    const paymentCalls = [];
+    let confirmCalls = 0;
+    let receiptCalls = 0;
+    apiMock.mockImplementation(async (path, options = {}) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [{ id: 1, code: 'A1', name: 'Arroz', price: total, stock: 4, status: 'DISPONIBLE' }];
+      if (path === '/ventas' && options.method === 'POST') return draft({ items: [] });
+      if (path === '/ventas/71/items') return draft();
+      if (path === '/ventas/71/pagos') {
+        paymentCalls.push(options.headers['Idempotency-Key']);
+        paid = true;
+        if (!failedPaymentResponse) {
+          failedPaymentResponse = true;
+          throw new Error('Respuesta de pago interrumpida');
+        }
+        return { id: 1 };
+      }
+      if (path === '/ventas/71/confirmar') {
+        confirmCalls += 1;
+        confirmed = true;
+        return draft({ status: 'PAGADA', paid: total, pending: 0 });
+      }
+      if (path === '/ventas/71') {
+        return draft({ paid: paid ? total : 0, pending: paid ? 0 : total, status: confirmed ? 'PAGADA' : 'EN_PROCESO', receipt });
+      }
+      if (path === '/comprobantes' && options.method === 'POST') {
+        receiptCalls += 1;
+        if (!failedReceiptResponse) {
+          failedReceiptResponse = true;
+          throw new Error('Respuesta de comprobante interrumpida');
+        }
+        receipt = { id_comprobante: 10, type: 'BOLETA', serie: 'B001', numero: '00000010' };
+        return receipt;
+      }
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(<PosPage />);
+    fireEvent.change(await screen.findByPlaceholderText(/escanea o escribe/i), { target: { value: 'Arroz' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Arroz/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Cobrar ahora/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirmar y emitir boleta/ }));
+    await screen.findByRole('status');
+    await waitFor(() => expect(localStorage.getItem('nova-market-pos-payment-71')).toBe('00000000-0000-4000-8000-000000000071'));
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar y emitir boleta/ }));
+    await screen.findByRole('button', { name: /Emitir comprobante pendiente/ });
+    expect(paymentCalls).toHaveLength(1);
+    expect(new Set(paymentCalls).size).toBe(1);
+    expect(confirmCalls).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Emitir comprobante pendiente/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Emitir comprobante boleta/ }));
+    await waitFor(() => expect(localStorage.getItem('nova-market-pos-active-sale')).toBeNull());
+    expect(localStorage.getItem('nova-market-pos-payment-71')).toBeNull();
+    expect(paymentCalls).toHaveLength(1);
+    expect(confirmCalls).toBe(1);
+    expect(receiptCalls).toBe(2);
+  });
+});

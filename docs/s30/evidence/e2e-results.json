@@ -1,0 +1,359 @@
+{
+  "environment": {
+    "supabase": "local isolated",
+    "apiPort": 4101,
+    "frontendPort": 5174,
+    "database": "postgres on local port 54322",
+    "browser": "Microsoft Edge headless"
+  },
+  "steps": {
+    "fixture": {
+      "status": "VERIFICADO",
+      "productStockBefore": 5,
+      "unitPrice": 11.8,
+      "role": "CAJERO",
+      "cashierAuth": "Supabase local"
+    },
+    "login": {
+      "status": "VERIFICADO",
+      "supabasePasswordGrant": true,
+      "backendAuthMe": 200,
+      "route": "/pos"
+    },
+    "cashOpen": {
+      "status": "VERIFICADO",
+      "http": 201
+    },
+    "cart": {
+      "status": "VERIFICADO",
+      "saleId": 3,
+      "total": "11.80",
+      "quantity": 1
+    },
+    "postgresMainSale": {
+      "status": "VERIFICADO",
+      "row": {
+        "sale_id": "3",
+        "sale_status": "PAGADA",
+        "total": "11.80",
+        "cashier_email": "pos.e2e.1797053662234.665383@example.test",
+        "cash_register": "Emxjzco46",
+        "quantity": 1,
+        "unit_price": "11.80",
+        "subtotal": "11.80",
+        "id_pago": "1",
+        "payment_amount": "11.80",
+        "metodo_pago": "EFECTIVO",
+        "payment_status": "APROBADO",
+        "id_comprobante": "1",
+        "receipt_type": "BOLETA",
+        "serie": "B099",
+        "numero": "00000001",
+        "receipt_total": "11.80",
+        "stock_actual": 4,
+        "stock_movements": "1",
+        "idempotency_key_present": true
+      },
+      "payments": 1,
+      "receipts": 1,
+      "finalCounts": {
+        "main_payment_count": "1",
+        "main_receipt_count": "1",
+        "detail_count": "1",
+        "movement_count": "1",
+        "idempotency_key_count": "1",
+        "current_stock": 2
+      }
+    }
+  },
+  "negative": {
+    "unauthenticated": {
+      "http": 401,
+      "expected": 401,
+      "status": "VERIFICADO"
+    },
+    "idempotencyReusedDifferentContent": {
+      "http": 409,
+      "code": "IDEMPOTENCY_KEY_REUSED",
+      "paymentCount": 1,
+      "status": "VERIFICADO"
+    },
+    "unpaidSaleReceipt": {
+      "http": 409,
+      "code": "SALE_NOT_PAID",
+      "receiptCount": 0,
+      "status": "VERIFICADO"
+    },
+    "cancelSaleWithApprovedPayment": {
+      "http": 409,
+      "code": "SALE_HAS_PAYMENT",
+      "saleStatus": "EN_PROCESO",
+      "status": "VERIFICADO"
+    },
+    "foreignSaleReceipt": {
+      "http": 404,
+      "code": "SALE_NOT_FOUND",
+      "receiptCount": 0,
+      "status": "VERIFICADO"
+    }
+  },
+  "ids": {
+    "primaryProfile": 11,
+    "primaryAuth": "d0e74be8-e3e5-41f5-9dbc-b71ef6894be9",
+    "primaryEmail": "pos.e2e.1797053662234.665383@example.test",
+    "product": 1,
+    "cashRegister": 3,
+    "mainSale": 3,
+    "secondaryProfile": 12,
+    "secondaryEmail": "pos.e2e.1797053665277.cb0554@example.test",
+    "unpaidSale": "4",
+    "cancelWithPaymentSale": "5",
+    "foreignSale": "6"
+  },
+  "network": [
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/auth/me",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/auth/me",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/caja/estado",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productos",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/caja/estado",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productos",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/caja/estado",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/productos",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/caja/estado",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/productos",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/caja/estado",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productos",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/caja/estado",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productos",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/ventas",
+      "status": 201,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ventas",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/ventas/3/items",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ventas/3/items",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/ventas/3/pagos",
+      "status": 201,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": true
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ventas/3/pagos",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/ventas/3",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ventas/3",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/ventas/3/confirmar",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ventas/3/confirmar",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/comprobantes",
+      "status": 201,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/comprobantes",
+      "status": 204,
+      "authorizationPresent": false,
+      "idempotencyKeyPresent": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productos",
+      "status": 200,
+      "authorizationPresent": true,
+      "idempotencyKeyPresent": false
+    }
+  ],
+  "residuals": {
+    "fictionalAuthProfiles": 12,
+    "unfinishedDrafts": [
+      {
+        "saleId": 1,
+        "status": "EN_PROCESO",
+        "items": 0,
+        "payments": 0,
+        "receipts": 0
+      },
+      {
+        "saleId": 2,
+        "status": "EN_PROCESO",
+        "items": 1,
+        "payments": 0,
+        "receipts": 0
+      }
+    ],
+    "source": "Dos ejecuciones del automatizador se interrumpieron después de iniciar borradores; no forman parte del flujo E2E verificado."
+  }
+}

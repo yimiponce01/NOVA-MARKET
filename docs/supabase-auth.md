@@ -20,15 +20,21 @@ SUPABASE_ANON_KEY=<publishable-or-anon-key>
 SUPABASE_SERVICE_ROLE_KEY=<secret-key>
 ```
 
-`SUPABASE_SERVICE_ROLE_KEY` es solo del backend y se necesita para crear o modificar cuentas desde la administración. No poner claves secretas en variables `VITE_*`. La conexión PostgreSQL sigue usando `DATABASE_URL` o las variables `DB_*`; las configuraciones local/Supabase existentes se conservan.
+`SUPABASE_SERVICE_ROLE_KEY` es solo del backend y se necesita para crear o modificar cuentas desde la administración. No pongas claves secretas en variables `VITE_*`. El backend acepta `SUPABASE_PUBLISHABLE_KEY` y, por compatibilidad, `SUPABASE_ANON_KEY`; si ambas existen, usa primero `SUPABASE_PUBLISHABLE_KEY`. La conexión PostgreSQL usa `DATABASE_URL` con prioridad sobre `DB_*`.
 
-## Aplicar la migración
+Las variables del frontend y backend deben apuntar al mismo proyecto. El DB URL debe apuntar al Postgres de ese proyecto, que contiene `auth.users`. El PostgreSQL genérico de Compose no contiene Supabase Auth.
 
-1. Comprueba que el catálogo `public.rol` conserva sus filas actuales.
-2. Ejecuta `corepack pnpm migrate` desde `backend` contra la base de Supabase ya configurada.
-3. La migración `003_supabase_auth.sql` añade el vínculo UUID, conserva los perfiles y roles, crea TRABAJADOR solo si falta y enlaza por correo los perfiles con una identidad Auth cuyo correo ya esté confirmado.
-4. Los nuevos registros de Auth crean un perfil `ACTIVO` con rol TRABAJADOR en el mismo flujo de base de datos. La contraseña no se guarda en `public.usuario`.
-5. Revisa los perfiles cuyo `auth_user_id` siga vacío. Si un administrador existente no tiene una identidad Auth, invítalo o permite que se registre con el mismo correo; la confirmación enlazará ese perfil conservando su `id_rol`. Para perfiles sin correo, valida manualmente la identidad antes de enlazar el UUID. No cambies `id_rol` al enlazar.
+## Aplicar las migraciones
+
+`backend/scripts/migrate.js` no acepta un nombre de archivo ni un modo parcial: aplica todos los `.sql` no registrados en `public.schema_migration`, en orden lexicográfico. Cada SQL y su registro se confirman juntos en una transacción. Revisa el destino de `DATABASE_URL` (prioridad) o `DB_*` y su historial antes de ejecutarlo.
+
+En una instancia Supabase nueva, `corepack pnpm migrate` desde `backend` aplica 001 (esquema), 002 (función y trigger de inventario), 003 (vinculación Supabase Auth) y 004 (idempotencia de pagos), en ese orden. La 003 requiere `auth.users`. No uses el ejecutor con PostgreSQL estándar ni contra una base existente cuyo esquema e historial no se hayan conciliado.
+
+Para desarrollo local, inicia Supabase CLI (`supabase start`), configura el DB URL y API URL de esa misma instancia en `backend/.env`, y configura la API URL y clave publicable/anon correspondiente en `frontend/.env`. Para un proyecto alojado, configura la conexión PostgreSQL y API URL del mismo proyecto. Los pasos están en [README](../README.md#entorno-local-completo-con-supabase-auth). No uses la clave de servicio en Vite.
+
+La migración `003_supabase_auth.sql` añade el vínculo UUID, conserva los perfiles y roles, crea TRABAJADOR solo si falta y enlaza por correo los perfiles con una identidad Auth cuyo correo ya esté confirmado. La 004 agrega la clave de idempotencia a `public.pago`, tabla creada por 001. Los nuevos registros de Auth crean un perfil `ACTIVO` con rol TRABAJADOR; la contraseña no se guarda en `public.usuario`.
+
+Revisa los perfiles cuyo `auth_user_id` siga vacío. Si un administrador existente no tiene una identidad Auth, invítalo o permite que se registre con el mismo correo; la confirmación enlazará ese perfil conservando su `id_rol`. Para perfiles sin correo, valida manualmente la identidad antes de enlazar el UUID. No cambies `id_rol` al enlazar.
 
 No se cambia el rol del administrador ni de los demás usuarios existentes. La reversión manual documentada está en `backend/database/rollback/003_supabase_auth.sql`; revisa los datos creados después de la migración antes de ejecutarla.
 

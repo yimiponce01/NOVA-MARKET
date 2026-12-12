@@ -11,7 +11,7 @@ Desde PowerShell, en `backend/tests/postgres`:
 ./stop.ps1
 ```
 
-Las pruebas aplican, en orden, las migraciones productivas originales a la base nueva. Los fixtures y registros de historial se insertan dentro de una transacción de prueba y se revierten al terminar. No se ejecutan migraciones contra otro servicio.
+Las pruebas aplican a esta instancia aislada 001, 002 y 004, que son compatibles con PostgreSQL estándar. Se omite deliberadamente 003 porque crea los vínculos y triggers de Supabase Auth y requiere `auth.users`, que este servicio no ofrece. Por eso este entorno valida reportes y no representa la instalación completa ni puede validar login. Los fixtures se insertan dentro de una transacción de prueba y se revierten al terminar. El historial de migraciones de esta base de pruebas es independiente; no se ejecutan migraciones contra otro servicio.
 
 Los scripts de Docker seleccionan explícitamente el proyecto `nova-market-reports-test`, el compose de esta carpeta, el contenedor `nova-market-reports-pg-test-db` y el volumen `nova-market-reports-pg-test-data`. `stop.ps1` solo detiene ese servicio y conserva el volumen para inspección. No uses `down -v`; no es necesario para la limpieza habitual.
 
