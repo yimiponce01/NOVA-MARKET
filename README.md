@@ -6,7 +6,7 @@ Sistema local para la gestión de minimarket con frontend React/Vite, API Expres
 
 - Windows 10/11 con Docker Desktop iniciado y acceso al engine.
 - Node.js 20 o superior y Corepack (incluido con Node).
-- pnpm 10.34.3, fijado en los `package.json`; se puede invocar con `corepack pnpm`.
+- pnpm 10.34.3, fijado en los `package.json`; se puede invocar con `corepack.cmd pnpm`.
 - Docker Desktop con soporte para Compose. Para desarrollo completo, Supabase CLI ejecuta PostgreSQL y Supabase Auth localmente.
 - Para usar respaldos desde la API, instala herramientas cliente PostgreSQL (`pg_dump`, `pg_restore`) y agrégalas a `PATH`.
 
@@ -37,10 +37,10 @@ Abre PowerShell en la raiz clonada `D:\NOVA-MARKET`. Instala cada paquete desde 
 
 ```powershell
 Set-Location D:\NOVA-MARKET\backend
-corepack pnpm install --frozen-lockfile
+corepack.cmd pnpm install --frozen-lockfile
 Copy-Item .env.example .env
 Set-Location D:\NOVA-MARKET\frontend
-corepack pnpm install --frozen-lockfile
+corepack.cmd pnpm install --frozen-lockfile
 Copy-Item .env.example .env
 Set-Location D:\NOVA-MARKET
 Copy-Item .env.example .env
@@ -79,7 +79,7 @@ En `backend/.env`, establece `SUPABASE_URL` y `DATABASE_URL` con los valores de 
 
 ```powershell
 Set-Location D:\NOVA-MARKET\backend
-corepack pnpm migrate
+corepack.cmd pnpm migrate
 ```
 
 El ejecutor oficial recorre todos los SQL pendientes en orden lexicografico y cada migracion se aplica junto con su registro en una transaccion. El orden requerido es `001_initial_schema.sql`, `002_support_functions.sql`, `003_supabase_auth.sql` y `004_sales_payment_idempotency.sql`. La 003 necesita `auth.users`; la 004 agrega la columna UUID y el indice unico que requiere la idempotencia del servicio. El comando no selecciona una migracion individual. No lo uses en bases compartidas sin conciliar antes su esquema e historial.
@@ -88,8 +88,8 @@ Para preparar datos ficticios y acceder al POS desde una base de demostracion nu
 
 ```powershell
 Set-Location D:\NOVA-MARKET\backend
-corepack pnpm seed
-corepack pnpm seed:demo
+corepack.cmd pnpm seed
+corepack.cmd pnpm seed:demo
 ```
 
 Estos comandos escriben perfiles y fixtures de demostracion. No los ejecutes contra produccion ni una base compartida. `seed:demo` prepara el perfil `demo.cajero@nova.test` con rol CAJERO. Registra en la aplicacion usando ese correo y una contrasena local propia; si Supabase pide confirmacion, confirma el mensaje en el servicio de correo local mostrado por `supabase status`. La migracion vincula la identidad Auth confirmada al perfil coincidente y conserva su rol CAJERO. No uses las contrasenas bcrypt antiguas como credenciales Auth.
@@ -98,19 +98,19 @@ Inicia backend y frontend en terminales PowerShell separadas:
 
 ```powershell
 Set-Location D:\NOVA-MARKET\backend
-corepack pnpm dev
+corepack.cmd pnpm dev
 ```
 
 ```powershell
 Set-Location D:\NOVA-MARKET\frontend
-corepack pnpm dev
+corepack.cmd pnpm dev
 ```
 
 Comprueba `http://localhost:4000/api/health`, abre `http://localhost:5173`, inicia sesion con la cuenta Auth confirmada y entra a POS. Si se cambiaron puertos, ajusta `VITE_API_URL` y `CORS_ORIGINS` en los `.env`.
 
 ## Supabase alojado
 
-Configura `DATABASE_URL` con la conexión PostgreSQL del mismo proyecto alojado cuya API URL y clave Auth estén en las variables `SUPABASE_*` y `VITE_SUPABASE_*`. Después de verificar la base y el historial de `public.schema_migration`, ejecuta `corepack pnpm migrate` desde `backend` únicamente si corresponde aplicar esas migraciones allí. El ejecutor procesa todas las SQL pendientes, no acepta seleccionar una migración individual. No ejecutes el comando contra una base existente cuyo esquema/historial no hayas conciliado: un historial vacío no demuestra que las migraciones anteriores falten.
+Configura `DATABASE_URL` con la conexión PostgreSQL del mismo proyecto alojado cuya API URL y clave Auth estén en las variables `SUPABASE_*` y `VITE_SUPABASE_*`. Después de verificar la base y el historial de `public.schema_migration`, ejecuta `corepack.cmd pnpm migrate` desde `backend` únicamente si corresponde aplicar esas migraciones allí. El ejecutor procesa todas las SQL pendientes, no acepta seleccionar una migración individual. No ejecutes el comando contra una base existente cuyo esquema/historial no hayas conciliado: un historial vacío no demuestra que las migraciones anteriores falten.
 
 En Supabase alojado, configura URL permitidas, confirmación de correo y SMTP según [la guía de Auth](docs/supabase-auth.md). La clave de servicio nunca se usa en el frontend.
 
@@ -140,7 +140,7 @@ En otra terminal:
 
 ```powershell
 cd frontend
-corepack pnpm dev
+corepack.cmd pnpm dev
 ```
 
 Abre <http://localhost:5173>. `frontend/.env` usa `VITE_API_URL=http://localhost:4000/api`; actualízala si cambias el puerto del backend. También configura el URL y la clave publicable de Supabase. El backend permite ese origen mediante `CORS_ORIGINS`.
@@ -149,10 +149,10 @@ Abre <http://localhost:5173>. `frontend/.env` usa `VITE_API_URL=http://localhost
 
 ```powershell
 cd backend
-corepack pnpm test
+corepack.cmd pnpm test
 cd ..\frontend
-corepack pnpm test
-corepack pnpm build
+corepack.cmd pnpm test
+corepack.cmd pnpm build
 ```
 
 Las pruebas backend usan `pg-mem`; no sustituyen la validación contra un PostgreSQL real. El health check del API valida la conexión activa.
@@ -161,7 +161,7 @@ Con PostgreSQL y backend iniciados, comprueba la conexión real API → PostgreS
 
 ```powershell
 cd backend
-corepack pnpm test:smoke
+corepack.cmd pnpm test:smoke
 ```
 
 ## Respaldos
@@ -175,7 +175,7 @@ Define `BACKUP_DIR` en `backend/.env` (por defecto `./backups`, ignorado por Git
 - **Error de autenticación PostgreSQL:** compara `DATABASE_URL` con las credenciales de la instancia seleccionada. No borres volúmenes para resolver credenciales desalineadas.
 - **Error de conexión del backend:** confirma que PostgreSQL esté disponible en la URL elegida y que las migraciones correspondientes ya estén aplicadas.
 - **`003_supabase_auth.sql` indica que no existe `auth.users`:** la conexión apunta a PostgreSQL estándar y no al Postgres del proyecto Supabase. Detén el ejecutor y corrige la URL antes de volver a intentarlo.
-- **pnpm no está en PATH:** usa `corepack pnpm` desde la carpeta del paquete, con Corepack instalado junto a Node.js.
+- **pnpm no está en PATH:** usa `corepack.cmd pnpm` desde la carpeta del paquete, con Corepack instalado junto a Node.js.
 - **CORS:** confirma que `CORS_ORIGINS` incluya el origen real del frontend.
 
 ## Funcionalidades e integraciones
@@ -194,4 +194,8 @@ El estado por funcionalidad sigue el Excel `docs/NOVA_MARKET_Inventario_y_Plan_A
 - [Pendientes y progreso](docs/PENDIENTES.md)
 - [Sesión 29 - registrar producto](docs/s29/README.md)
 - [Sesión 30 — entregables E01–E06 y limitaciones](docs/s30/README.md)
+- [Sesión 30 — instalación reproducible E04](docs/s30/E04-INSTALACION.md)
 - [Evidencias E2E de Sesión 30](docs/s30/evidence/README.md)
+- [Informe de clon limpio E04](docs/s30/evidence/E04-validacion-clon-limpio.md)
+
+E04 fue validado desde un clon independiente en el commit base `6c4f04666467a88cdc7f7be5757d263758c49c31`: se ejecutaron las cuatro migraciones, Auth local, el flujo del POS con persistencia PostgreSQL, suites, smoke test y build. El informe enlazado distingue pruebas automatizadas de recorrido funcional e incluye las limitaciones observadas. La validación no corresponde a producción ni a Supabase alojado.

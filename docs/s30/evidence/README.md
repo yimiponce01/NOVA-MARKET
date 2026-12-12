@@ -1,5 +1,7 @@
 # Evidencia E2E — Sesión 30
 
+El registro de instalación limpia para E04 se documenta por separado en [E04-validacion-clon-limpio.md](E04-validacion-clon-limpio.md). Ese informe consolida los resultados reales obtenidos desde el clon independiente `D:\VALIDACION-NOVA-MARKET`, sin agregar capturas nuevas ni reutilizar las del flujo previo como si fueran esa ejecución.
+
 Ejecución del 2026-12-12 contra Supabase local temporal, PostgreSQL real (puerto local 54322), API Express local (4101), Vite (5174) y Microsoft Edge automatizado por CDP (9339). No se utilizó Supabase alojado, base principal, pasarela de pago ni SUNAT.
 
 ## Capturas
