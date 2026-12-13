@@ -13,12 +13,14 @@ let app;
 let pool;
 let adminToken;
 let cashierToken;
+const authIdentities = new Map();
 const demoPassword = String.fromCharCode(121, 105, 109, 105, 49, 50, 51);
 
 before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = 'postgresql://test:test@localhost/test';
-  process.env.JWT_SECRET = 'nova-market-test-secret-with-32-characters';
+  process.env.SUPABASE_URL = 'https://test.supabase.co';
+  process.env.SUPABASE_ANON_KEY = 'sb_publishable_test_key_1234567890';
   process.env.CORS_ORIGINS = 'http://localhost:5173';
   process.env.PAYMENT_GATEWAY_ENABLED = 'true';
   process.env.SUNAT_ENABLED = 'true';
@@ -26,16 +28,31 @@ before(async () => {
   const adapter = memory.adapters.createPg();
   pool = new adapter.Pool();
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
+  await pool.query('ALTER TABLE usuario ADD COLUMN auth_user_id VARCHAR(36)');
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   const { seedDatabase } = await import('../src/services/seed.service.js');
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
+  const rows = (await pool.query('SELECT id_usuario,usuario,correo FROM usuario ORDER BY id_usuario')).rows;
+  for (const [i, user] of rows.entries()) {
+    const id = `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
+    await pool.query('UPDATE usuario SET auth_user_id=$1 WHERE id_usuario=$2', [id, user.id_usuario]);
+    authIdentities.set(`valid-${user.usuario}`, { id, email: user.correo });
+  }
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/auth/v1/user')) {
+      const token = options.headers?.Authorization?.replace(/^Bearer\s+/i, '');
+      const identity = authIdentities.get(token);
+      return new Response(JSON.stringify(identity || { message: 'invalid token' }), { status: identity ? 200 : 401 });
+    }
+    return new Response('{}', { status: 404 });
+  };
   app = (await import('../src/app.js')).default;
 
   async function login(loginName) {
-    const response = await request(app).post('/api/auth/login').send({ login: loginName, password: 'NovaTest123!' });
-    assert.equal(response.status, 200);
-    return response.body.data.token;
+    const user = (await pool.query('SELECT usuario FROM usuario WHERE usuario=$1 OR correo=$1', [loginName.toLowerCase()])).rows[0];
+    assert.ok(user);
+    return `valid-${user.usuario}`;
   }
   adminToken = await login('admin');
   cashierToken = await login('mlopez');
@@ -73,7 +90,8 @@ function startServerWithEnvironment(overrides) {
         DOTENV_CONFIG_PATH: path.join(backendDirectory, '.env.s29-missing'),
         NODE_ENV: 'test',
         PORT: '0',
-        JWT_SECRET: 'test-only-jwt-secret-with-at-least-32-chars',
+        SUPABASE_URL: 'https://test.supabase.co',
+        SUPABASE_ANON_KEY: 'sb_publishable_test_key_1234567890',
         DB_PASSWORD: 'fake-test-password',
         ...overrides,
       },
@@ -289,6 +307,79 @@ test('Extra C active:false en el alta no crea el producto inactivo', async () =>
   assert.equal(response.body.data.active, true);
   const stored = await pool.query('SELECT estado FROM producto WHERE codigo_barra=$1', [input.code]);
   assert.equal(stored.rows[0].estado, 'ACTIVO');
+});
+
+test('PUT de producto rechaza categoría inexistente sin modificar ni auditar el producto', async () => {
+  const input = productInput();
+  const created = await request(app).post('/api/productos').set(auth(adminToken)).send(input);
+  assert.equal(created.status, 201);
+  const productId = created.body.data.id;
+  const before = await pool.query(
+    'SELECT id_categoria,nombre,descripcion,precio_venta,estado FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  const auditBefore = await pool.query(
+    "SELECT count(*)::int AS total FROM auditoria WHERE accion='PRODUCTO_ACTUALIZADO' AND descripcion=$1",
+    [`Producto ${productId} actualizado`],
+  );
+
+  const response = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({
+    categoryId: 2147483647,
+    name: 'No debe persistirse',
+  });
+
+  assert.equal(response.status, 422);
+  assertFieldError(response, 'categoryId');
+  const after = await pool.query(
+    'SELECT id_categoria,nombre,descripcion,precio_venta,estado FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  const auditAfter = await pool.query(
+    "SELECT count(*)::int AS total FROM auditoria WHERE accion='PRODUCTO_ACTUALIZADO' AND descripcion=$1",
+    [`Producto ${productId} actualizado`],
+  );
+  assert.deepEqual(after.rows, before.rows);
+  assert.equal(auditAfter.rows[0].total, auditBefore.rows[0].total);
+});
+
+test('PUT conserva campos omitidos, limpia anulables con null y rechaza limpiar campos obligatorios', async () => {
+  const input = productInput({ description: 'Descripción inicial', maximumStock: 20, location: 'A-01' });
+  const created = await request(app).post('/api/productos').set(auth(adminToken)).send(input);
+  assert.equal(created.status, 201);
+  const productId = created.body.data.id;
+
+  const normalUpdate = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({
+    name: 'Producto actualizado',
+    price: 18.75,
+  });
+  assert.equal(normalUpdate.status, 200);
+  assert.equal(normalUpdate.body.data.name, 'Producto actualizado');
+  assert.equal(normalUpdate.body.data.description, input.description);
+  assert.equal(normalUpdate.body.data.maximumStock, input.maximumStock);
+  assert.equal(normalUpdate.body.data.location, input.location);
+
+  const clearUpdate = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({
+    description: null,
+    maximumStock: null,
+    location: null,
+  });
+  assert.equal(clearUpdate.status, 200);
+  assert.equal(clearUpdate.body.data.description, null);
+  assert.equal(clearUpdate.body.data.maximumStock, null);
+  assert.equal(clearUpdate.body.data.location, null);
+
+  const beforeInvalidUpdate = await pool.query(
+    'SELECT nombre,descripcion,precio_venta FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  const invalidUpdate = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({ name: null });
+  assert.equal(invalidUpdate.status, 422);
+  assertFieldError(invalidUpdate, 'name');
+  const afterInvalidUpdate = await pool.query(
+    'SELECT nombre,descripcion,precio_venta FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  assert.deepEqual(afterInvalidUpdate.rows, beforeInvalidUpdate.rows);
 });
 
 test('regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos', async () => {

@@ -5,7 +5,7 @@ import {
   Settings, ShoppingCart, Truck, Users, WalletCards, X,
 } from 'lucide-react';
 import Logo from '../components/Logo.jsx';
-import { useAuth } from '../context/AuthContext.jsx';
+import { useAuth } from '../context/useAuth.js';
 import { Badge } from '../components/ui.jsx';
 
 const groups = [
@@ -14,9 +14,9 @@ const groups = [
     ['/caja', 'Apertura / cierre', WalletCards, ['CAJERO', 'ADMINISTRADOR']],
     ['/comprobantes', 'Comprobantes', ReceiptText, ['CAJERO', 'ADMINISTRADOR']],
   ] },
-  { label: 'ALMACÉN', roles: ['ADMINISTRADOR', 'LOGISTICA_ALMACEN', 'ENCARGADO_INVENTARIO', 'ASISTENTE_ADMINISTRATIVO'], items: [
-    ['/inventario', 'Stock disponible', Box, ['ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'LOGISTICA_ALMACEN', 'ASISTENTE_ADMINISTRATIVO']],
-    ['/alertas', 'Alertas de stock', Bell, ['ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'LOGISTICA_ALMACEN']],
+  { label: 'ALMACÉN', roles: ['ADMINISTRADOR', 'LOGISTICA_ALMACEN', 'ENCARGADO_INVENTARIO', 'ASISTENTE_ADMINISTRATIVO', 'TRABAJADOR'], items: [
+    ['/inventario', 'Stock disponible', Box, ['ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'LOGISTICA_ALMACEN', 'ASISTENTE_ADMINISTRATIVO', 'TRABAJADOR']],
+    ['/alertas', 'Alertas de stock', Bell, ['ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'LOGISTICA_ALMACEN', 'TRABAJADOR']],
     ['/ordenes', 'Órdenes y recepción', Truck, ['ADMINISTRADOR', 'LOGISTICA_ALMACEN']],
   ] },
   { label: 'ADMINISTRACIÓN', roles: ['ADMINISTRADOR'], items: [

@@ -1,0 +1,15 @@
+flowchart LR
+    ENV[Variables de entorno] --> CFG[loadAppConfig]
+    CFG --> STRICT{Configuración válida al arranque?}
+    STRICT -- No --> STOP[Arranque detenido]
+    STRICT -- Sí --> SUMMARY[Resumen seguro]
+    STRICT --> APP[Express + Supabase Auth + PostgreSQL]
+    FLAG[FEATURE_REPORT_EXPORT] --> ROUTE[Ruta CSV protegida por ADMINISTRADOR]
+    ROUTE --> REPORT[Servicio y estrategias de reporte existentes]
+    REPORT --> CSV[Escape CSV y neutralización de fórmulas]
+    COMP[composition.js] --> FACTORY[createPaymentProcessor]
+    FACTORY --> PORT[IPaymentProcessor inyectado]
+    PORT --> CASH[local-cash: efectivo local]
+    PORT --> DISABLED[disabled: rechaza con 503]
+    PORT --> REJECT[Otros métodos: 503, sin gateway simulado]
+    CASH --> IDEM[Idempotency-Key + transacción PostgreSQL]

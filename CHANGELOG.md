@@ -1,5 +1,14 @@
 # Changelog
 
+## MODIFICACIÓN 29 — Supabase Auth
+
+- Migrado el inicio de sesión, registro, sesión, recuperación y cambio de contraseña a Supabase Auth.
+- Añadida migración SQL para enlazar `public.usuario` con `auth.users` y asignar TRABAJADOR de forma segura a registros nuevos.
+- El backend valida access tokens con Supabase y consulta estado y rol desde PostgreSQL.
+- Las altas y cambios administrativos de cuentas Auth usan una clave secreta solo en el backend.
+- TRABAJADOR puede consultar inventario y alertas; no puede registrar movimientos ni atender alertas.
+- Añadidas instrucciones de configuración y enlace de perfiles existentes.
+
 ## Segunda etapa
 
 - Sustituido login demo por bcrypt, JWT y roles persistidos.

@@ -15,6 +15,11 @@ export const productCreateSchema = z.object({
   location: z.string().max(limits.locationMax).optional().nullable(),
 });
 
+/**
+ * Omitted fields remain unchanged. Explicit null clears only the nullable
+ * PostgreSQL fields inherited from the creation schema: description,
+ * maximumStock and location. Required product fields stay non-nullable.
+ */
 export const productUpdateSchema = productCreateSchema.partial().extend({
   active: z.boolean().optional(),
 });

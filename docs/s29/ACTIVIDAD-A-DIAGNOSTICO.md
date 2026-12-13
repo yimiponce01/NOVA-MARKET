@@ -1,5 +1,7 @@
 # Actividad A – Diagnóstico
 
+> **Nota de continuidad:** este documento conserva el diagnóstico del corte pre-refactor `b4880dd`. No describe el estado vigente. Las correcciones de validación del PUT, semántica de `null` y persistencia real están en el código actual y se verificaron en [evidencia 12](evidencia/12-cierre-correcciones-postgres.md); véase también Actividad C y la matriz actualizada.
+
 > **Corte histórico:** este diagnóstico describe el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`. Las citas de código de esta actividad son de ese estado; no describen el commit de la evidencia 05 (`114df80`) ni el árbol actual basado en `52327dc`, con correcciones locales sin commit. El contrato vigente está en Actividad C y las ejecuciones actuales en las evidencias 09–11. Los resultados históricos de `evidencia/04-cambios.md` quedaron superados por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md).
 
 ## Contexto breve

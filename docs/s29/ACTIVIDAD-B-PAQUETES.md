@@ -1,5 +1,7 @@
 # Actividad B – Paquetes y dependencias
 
+> **Nota de continuidad:** el árbol denominado “actual” más abajo es una captura histórica del corte pre-refactor `b4880dd`; el árbol propuesto sigue siendo diseño, no implementación. El alta usa actualmente composición, servicio inyectado y repositorio PostgreSQL documentado en las secciones vigentes del README S29. La corrección del PUT permanece dentro del servicio existente y no implementa una nueva arquitectura. Integración y pruebas actuales: [evidencia 12](evidencia/12-cierre-correcciones-postgres.md).
+
 > **Corte histórico y propuesta:** el árbol y diagrama “actual” de esta actividad describen el código previo al refactor, verificado en el árbol de trabajo sobre `b4880dd`; no representan el commit de la evidencia 05 (`114df80`) ni el árbol actual basado en `52327dc`, con correcciones locales sin commit. El diagrama y árbol propuestos siguen siendo diseño, no implementación. Para el estado actual ver Actividad C y las evidencias 09–11. `evidencia/04-cambios.md` mantiene líneas históricas y quedó superada por [evidencia/07-cambios-actualizados.md](evidencia/07-cambios-actualizados.md).
 
 ## Árbol de paquetes actual

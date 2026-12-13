@@ -1,4 +1,3 @@
-import bcrypt from 'bcryptjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,6 +16,12 @@ const reportStrategies = new Map([
   ['inventario', new InventoryReportStrategy()],
   ['caja', new CashReportStrategy()],
 ]);
+const reportColumns = new Map([
+  ['ventas', ['date', 'transactions', 'units', 'total']],
+  ['productos', ['id', 'product', 'units', 'total']],
+  ['inventario', ['product', 'category', 'stock', 'minimumStock', 'price', 'value']],
+  ['caja', ['id', 'cashRegister', 'cashier', 'openedAt', 'closedAt', 'initialAmount', 'expectedAmount', 'countedAmount', 'diferencia', 'cashPayments', 'cardPayments', 'yapePayments', 'plinPayments']],
+]);
 
 export async function listUsers() {
   const result = await query(`SELECT u.id_usuario AS id,u.nombre AS name,u.apellido AS surname,u.dni,u.correo AS email,
@@ -29,29 +34,62 @@ export async function listRoles() {
   return (await query(`SELECT id_rol AS id,nombre AS name,descripcion AS description,estado AS status FROM rol ORDER BY id_rol`)).rows;
 }
 
+async function supabaseAdmin(path, method, body) {
+  if (!env.supabaseServiceRoleKey) throw new AppError('Configura SUPABASE_SERVICE_ROLE_KEY para la administración de usuarios.', 503, 'AUTH_ADMIN_NOT_CONFIGURED');
+  const response = await fetch(`${env.supabaseUrl}/auth/v1/admin/${path}`, {
+    method,
+    headers: { apikey: env.supabaseServiceRoleKey, Authorization: `Bearer ${env.supabaseServiceRoleKey}`, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(10000),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new AppError(result.msg || result.message || 'Supabase no pudo administrar la cuenta.', response.status === 422 ? 409 : 502, 'AUTH_ADMIN_FAILED');
+  return result;
+}
+
 export async function createUser(input, actor) {
-  const hash = await bcrypt.hash(input.password, 12);
+  if (!input.email) throw new AppError('El correo es obligatorio para crear una cuenta Supabase Auth.', 422, 'EMAIL_REQUIRED');
+  const duplicate = await query(`SELECT 1 FROM usuario
+    WHERE usuario=$1 OR ($2::text IS NOT NULL AND dni=$2) OR lower(correo)=lower($3)
+    LIMIT 1`, [input.username, input.dni || null, input.email]);
+  if (duplicate.rowCount) throw new AppError('Usuario, correo o DNI ya registrado.', 409, 'DUPLICATE_USER');
+  const created = await supabaseAdmin('users', 'POST', {
+    email: input.email,
+    password: input.password,
+    email_confirm: false,
+    user_metadata: { nombre: input.name, apellido: input.surname },
+  });
   try {
-    const result = await query(`INSERT INTO usuario(id_rol,nombre,apellido,dni,correo,usuario,contrasena_hash,estado)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    const result = await query(`UPDATE usuario SET id_rol=$2,nombre=$3,apellido=$4,dni=$5,usuario=$6,estado=$7
+      WHERE auth_user_id=$1
       RETURNING id_usuario AS id,nombre AS name,apellido AS surname,dni,correo AS email,usuario AS username,estado AS status`,
-    [input.roleId, input.name, input.surname, input.dni || null, input.email || null, input.username, hash, input.active === false ? 'INACTIVO' : 'ACTIVO']);
+    [created.id, input.roleId, input.name, input.surname, input.dni || null, input.username, input.active === false ? 'INACTIVO' : 'ACTIVO']);
+    if (!result.rowCount) throw new AppError('Supabase creó la cuenta, pero no apareció el perfil vinculado. Revisa el trigger de registro.', 502, 'PROFILE_LINK_FAILED');
+    await supabaseAdmin(`users/${created.id}`, 'PUT', { email_confirm: true });
     await audit({ query }, { ...actor, action: 'USUARIO_CREADO', description: `Usuario ${input.username} creado` });
     return result.rows[0];
   } catch (error) {
+    await query("UPDATE usuario SET estado='INACTIVO' WHERE auth_user_id=$1", [created.id]).catch(() => {});
     if (error.code === '23505') throw new AppError('Usuario, correo o DNI ya registrado.', 409, 'DUPLICATE_USER');
     throw error;
   }
 }
 
 export async function updateUser(id, input, actor) {
-  const hash = input.password ? await bcrypt.hash(input.password, 12) : null;
+  const current = await query('SELECT auth_user_id FROM usuario WHERE id_usuario=$1', [id]);
+  if (!current.rowCount || !current.rows[0].auth_user_id) throw new AppError('El usuario no tiene una cuenta Supabase vinculada.', 409, 'AUTH_ACCOUNT_NOT_LINKED');
+  const authUserId = current.rows[0].auth_user_id;
+  const authChanges = {};
+  if (input.password) authChanges.password = input.password;
+  if (input.email) { authChanges.email = input.email; authChanges.email_confirm = true; }
+  if (input.name || input.surname) authChanges.user_metadata = { ...(input.name ? { nombre: input.name } : {}), ...(input.surname ? { apellido: input.surname } : {}) };
+  if (Object.keys(authChanges).length) await supabaseAdmin(`users/${authUserId}`, 'PUT', authChanges);
   const result = await query(`UPDATE usuario SET id_rol=COALESCE($2,id_rol),nombre=COALESCE($3,nombre),
     apellido=COALESCE($4,apellido),dni=COALESCE($5,dni),correo=COALESCE($6,correo),
-    usuario=COALESCE($7,usuario),contrasena_hash=COALESCE($8,contrasena_hash),
-    estado=COALESCE($9,estado) WHERE id_usuario=$1
+    usuario=COALESCE($7,usuario),
+    estado=COALESCE($8,estado) WHERE id_usuario=$1
     RETURNING id_usuario AS id,nombre AS name,apellido AS surname,dni,correo AS email,usuario AS username,estado AS status`,
-  [id, input.roleId, input.name, input.surname, input.dni, input.email, input.username, hash, input.active == null ? null : input.active ? 'ACTIVO' : 'INACTIVO']);
+  [id, input.roleId, input.name, input.surname, input.dni, input.email, input.username, input.active == null ? null : input.active ? 'ACTIVO' : 'INACTIVO']);
   if (!result.rowCount) throw new AppError('Usuario no encontrado.', 404, 'USER_NOT_FOUND');
   await audit({ query }, { ...actor, action: 'USUARIO_ACTUALIZADO', description: `Usuario ${id} actualizado` });
   return result.rows[0];
@@ -100,35 +138,37 @@ export async function report(type, filters, userId, queryExecutor = query) {
   return { type, generatedAt: new Date().toISOString(), rows };
 }
 
-function escapeCsvCell(value) {
-  const text = value == null ? '' : String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+function csvCell(value) {
+  let text = value == null ? '' : String(value);
+  // Spreadsheet applications may ignore leading control/space characters before
+  // evaluating a formula. Prefix an apostrophe in the exported copy only.
+  if (/^[\u0000-\u0020]*[=+\-@]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
 }
 
-export async function exportReportCsv(
-  type,
-  filters,
-  userId,
-  {
-    queryExecutor = query,
-    featureEnabled = String(process.env.FEATURE_REPORT_EXPORT ?? env.features?.reportExport ?? 'false').toLowerCase() === 'true',
-  } = {},
-) {
+export async function exportReportCsv(type, filters, userId, {
+  queryExecutor = query,
+  featureEnabled = env.features.reportExport,
+} = {}) {
   if (!featureEnabled) {
-    throw new AppError('La exportación de reportes está deshabilitada por configuración.', 503, 'FEATURE_DISABLED');
+    throw new AppError('La exportación de reportes está deshabilitada.', 503, 'FEATURE_DISABLED');
   }
+  // Reuse the report operation so its filters, strategy, and one history insert
+  // remain the same for JSON and CSV exports.
   const generated = await report(type, filters, userId, queryExecutor);
-  const headers = generated.rows.length ? Object.keys(generated.rows[0]) : [];
-  const lines = headers.length
-    ? [headers.join(','), ...generated.rows.map((row) => headers.map((key) => escapeCsvCell(row[key])).join(','))]
-    : [];
+  const rows = generated.rows;
+  const columns = rows.length ? Object.keys(rows[0]) : reportColumns.get(type) || [];
+  const csv = columns.length
+    ? [columns.map(csvCell).join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n')
+    : '';
   return {
     filename: `reporte-${type}.csv`,
     contentType: 'text/csv; charset=utf-8',
-    csv: lines.join('\n'),
-    rowCount: generated.rows.length,
+    csv,
+    rowCount: rows.length,
   };
 }
+
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], ...options });

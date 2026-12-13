@@ -1,9 +1,10 @@
-import { Archive, BarChart3, Plus, Search, Settings, ShieldCheck, Users } from 'lucide-react';
+import { Archive, BarChart3, Download, Plus, Search, Settings, ShieldCheck, Users } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
 import { useApi, useQuery } from '../hooks/useApi.js';
 import { dateTime, money } from '../utils/format.js';
+import { isFeatureEnabled } from '../config/appConfig.js';
 
 const tabs = [
   ['/admin/usuarios', 'Usuarios y roles'],
@@ -38,9 +39,9 @@ function UsersSection() {
     } catch (error) { setToast({ message: error.message, type: 'error' }); }
     window.setTimeout(() => setToast({ message: '', type: 'success' }), 3000);
   };
-  return <div className="page-stack"><Header title="Usuarios y roles" description="Cuentas asociadas a los cinco roles documentados." action={<Button onClick={() => setModal(true)}><Plus />Crear usuario</Button>} />
+  return <div className="page-stack"><Header title="Usuarios y roles" description="Cuentas con roles de acceso de NOVA MARKET." action={<Button onClick={() => setModal(true)}><Plus />Crear usuario</Button>} />
     <section className="panel"><PageState loading={users.loading} error={users.error} empty={!users.data?.length} emptyTitle="No hay usuarios registrados" emptyMessage="Los usuarios habilitados aparecer?n aqu? junto con su rol y estado." onRetry={users.reload}><div className="table-scroll"><table><thead><tr><th>Usuario</th><th>Nombre</th><th>Correo</th><th>Rol</th><th>Estado</th></tr></thead><tbody>{users.data?.map((user) => <tr key={user.id}><td className="mono"><strong>{user.username}</strong></td><td>{user.name} {user.surname}</td><td>{user.email || '—'}</td><td><Badge tone="info">{user.role.replaceAll('_', ' ')}</Badge></td><td><Badge tone={user.status === 'ACTIVO' ? 'success' : 'neutral'}>{user.status}</Badge></td></tr>)}</tbody></table></div></PageState></section>
-    {modal && <Modal title="Crear usuario" subtitle="La autorización dependerá exclusivamente del rol" onClose={() => setModal(false)}><form className="form-stack" onSubmit={create}><div className="form-grid two"><label>Nombres<input required value={form.name || ''} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Apellidos<input required value={form.surname || ''} onChange={(event) => setForm({ ...form, surname: event.target.value })} /></label><label>Usuario<input required value={form.username || ''} onChange={(event) => setForm({ ...form, username: event.target.value })} /></label><label>Correo<input type="email" value={form.email || ''} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label><label>Rol<select required value={form.roleId || ''} onChange={(event) => setForm({ ...form, roleId: event.target.value })}><option value="">Selecciona</option>{roles.data?.map((role) => <option value={role.id} key={role.id}>{role.name.replaceAll('_', ' ')}</option>)}</select></label><label>Contraseña inicial<input required type="password" minLength="8" value={form.password || ''} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label></div><InlineMessage type="info"><ShieldCheck />La contraseña se almacena con bcrypt; no podrá consultarse luego.</InlineMessage><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setModal(false)}>Cancelar</Button><Button>Crear usuario</Button></div></form></Modal>}
+    {modal && <Modal title="Crear usuario" subtitle="La autorización dependerá exclusivamente del rol" onClose={() => setModal(false)}><form className="form-stack" onSubmit={create}><div className="form-grid two"><label>Nombres<input required value={form.name || ''} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Apellidos<input required value={form.surname || ''} onChange={(event) => setForm({ ...form, surname: event.target.value })} /></label><label>Usuario<input required value={form.username || ''} onChange={(event) => setForm({ ...form, username: event.target.value })} /></label><label>Correo<input required type="email" maxLength="100" value={form.email || ''} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label><label>Rol<select required value={form.roleId || ''} onChange={(event) => setForm({ ...form, roleId: event.target.value })}><option value="">Selecciona</option>{roles.data?.map((role) => <option value={role.id} key={role.id}>{role.name.replaceAll('_', ' ')}</option>)}</select></label><label>Contraseña inicial<input required type="password" minLength="8" value={form.password || ''} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label></div><InlineMessage type="info"><ShieldCheck />La clave inicial se envia a Supabase Auth y no se guarda en PostgreSQL.</InlineMessage><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setModal(false)}>Cancelar</Button><Button>Crear usuario</Button></div></form></Modal>}
     <Toast {...toast} />
   </div>;
 }
@@ -49,10 +50,31 @@ function ReportsSection() {
   const api = useApi();
   const [reports, setReports] = useState({});
   const [loading, setLoading] = useState('');
+  const [toast, setToast] = useState({ message: '', type: 'success' });
+  const canExport = isFeatureEnabled('reportExport');
   const generate = async (type) => {
     setLoading(type);
     try { setReports({ ...reports, [type]: await api(`/reportes/${type}`) }); }
     finally { setLoading(''); }
+  };
+  const exportReport = async (type) => {
+    const key = `export-${type}`;
+    setLoading(key);
+    try {
+      const { blob, filename } = await api(`/reportes/${type}/export`, { responseType: 'file' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setToast({ message: error.message, type: 'error' });
+    } finally {
+      setLoading('');
+    }
   };
   const definitions = [
     ['ventas', 'Reporte de ventas', 'Transacciones, unidades y montos por fecha', BarChart3],
@@ -61,8 +83,9 @@ function ReportsSection() {
     ['caja', 'Reporte de caja', 'Turnos, esperados y diferencias', ShieldCheck],
   ];
   return <div className="page-stack"><Header title="Reportes" description="Resultados calculados desde datos persistidos." />
-    <div className="reports-grid">{definitions.map(([type, name, description, Icon]) => <article className="panel report-card" key={type}><span><Icon /></span><h3>{name}</h3><p>{description}</p><Button className="btn-full" disabled={loading === type} onClick={() => generate(type)}>{loading === type ? 'Generando…' : 'Generar reporte'}</Button>{reports[type] && <Badge>{reports[type].rows.length} registros</Badge>}</article>)}</div>
+    <div className="reports-grid">{definitions.map(([type, name, description, Icon]) => <article className="panel report-card" key={type}><span><Icon /></span><h3>{name}</h3><p>{description}</p><Button className="btn-full" disabled={loading === type || loading === `export-${type}`} onClick={() => generate(type)}>{loading === type ? 'Generando…' : 'Generar reporte'}</Button>{canExport && <Button variant="secondary" className="btn-full" disabled={loading === type || loading === `export-${type}`} onClick={() => exportReport(type)}><Download />{loading === `export-${type}` ? 'Exportando…' : 'Exportar CSV'}</Button>}{reports[type] && <Badge>{reports[type].rows.length} registros</Badge>}</article>)}</div>
     {Object.entries(reports).map(([type, report]) => <section className="panel" key={type}><div className="panel-heading"><div><h3>Resultado: {type}</h3><p>Generado {dateTime(report.generatedAt)}</p></div></div><div className="report-json">{report.rows.slice(0, 20).map((row, index) => <div key={index}>{Object.entries(row).map(([key, value]) => <span key={key}><small>{key}</small><strong>{typeof value === 'number' && /total|value|amount/i.test(key) ? money(value) : String(value ?? '—')}</strong></span>)}</div>)}</div></section>)}
+    <Toast {...toast} />
   </div>;
 }
 

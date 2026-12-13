@@ -1,13 +1,12 @@
 /**
- * Contrato de variabilidad para procesadores de pago (Sesión 25).
- * Permite intercambiar implementación (disabled, mock, gateway) sin modificar sales.service.js.
+ * Payment policy port for the current local tender flow.
+ *
+ * Implementations run inside the PostgreSQL payment transaction and therefore
+ * must be deterministic and have no external side effects. No external gateway
+ * implementation is enabled by this contract yet.
  */
 export class IPaymentProcessor {
-  constructor(driver) {
-    this.driver = driver;
-  }
-
-  async process(_request) {
-    throw new Error(`process() debe implementarse para el driver ${this.driver}.`);
+  async process(_payment) {
+    throw new Error('IPaymentProcessor.process() must be implemented.');
   }
 }
