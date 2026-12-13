@@ -421,6 +421,15 @@ test('flujo completo de apertura, venta, pago, inventario, comprobante y cierre'
 });
 
 test('movimiento de inventario valida rol y crea alerta de stock', async () => {
+  const stockBeforeInvalid = (await pool.query('SELECT stock_actual FROM inventario WHERE id_producto=$1', [ids.oil])).rows[0].stock_actual;
+  const invalidQuantity = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+    .send({ productId: ids.oil, type: 'AJUSTE', adjustment: 'NEGATIVO', quantity: 0, reason: 'Invalid quantity' });
+  assert.equal(invalidQuantity.status, 422);
+  const invalidType = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+    .send({ productId: ids.oil, type: 'UNKNOWN', quantity: 1, reason: 'Invalid movement type' });
+  assert.equal(invalidType.status, 422);
+  assert.equal((await pool.query('SELECT stock_actual FROM inventario WHERE id_producto=$1', [ids.oil])).rows[0].stock_actual, stockBeforeInvalid);
+
   const movement = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
     .send({ productId: ids.oil, type: 'AJUSTE', adjustment: 'NEGATIVO', quantity: 2, reason: 'Conteo físico' });
   assert.equal(movement.status, 201);
