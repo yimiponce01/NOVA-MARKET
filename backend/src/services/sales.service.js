@@ -47,21 +47,6 @@ export async function getSale(id, userId, db = { query }) {
   };
 }
 
-export async function createSale(input, actor) {
-  return transaction(async (db) => {
-    const shift = await db.query(`SELECT id_cierre FROM cierre_caja
-      WHERE id_caja=$1 AND id_usuario=$2 AND estado='ABIERTA' FOR UPDATE`, [input.cashRegisterId, actor.userId]);
-    if (!shift.rowCount) throw new AppError('Debes abrir la caja antes de registrar ventas.', 409, 'CASH_NOT_OPEN');
-    const existingDraft = await db.query(`SELECT id_venta FROM venta
-      WHERE id_usuario=$1 AND id_caja=$2 AND estado='EN_PROCESO'
-      ORDER BY id_venta DESC LIMIT 1 FOR UPDATE`, [actor.userId, input.cashRegisterId]);
-    if (existingDraft.rowCount) return getSale(existingDraft.rows[0].id_venta, actor.userId, db);
-    const result = await db.query(`INSERT INTO venta(id_usuario,id_caja) VALUES ($1,$2) RETURNING id_venta`, [actor.userId, input.cashRegisterId]);
-    await audit(db, { ...actor, action: 'VENTA_INICIADA', description: `Venta ${result.rows[0].id_venta} iniciada` });
-    return getSale(result.rows[0].id_venta, actor.userId, db);
-  });
-}
-
 export async function setSaleItem(saleId, input, actor) {
   return transaction(async (db) => {
     await assertOwnedDraft(db, saleId, actor.userId, true);

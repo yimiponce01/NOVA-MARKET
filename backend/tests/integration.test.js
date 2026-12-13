@@ -10,6 +10,7 @@ let tokens;
 let ids;
 let seedDatabase;
 let seedLoginDemoUser;
+let saleKeySequence = 100;
 const authIdentities = new Map();
 const demoPassword = String.fromCharCode(121, 105, 109, 105, 49, 50, 51);
 
@@ -28,6 +29,12 @@ before(async () => {
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
   await pool.query('ALTER TABLE usuario ADD COLUMN auth_user_id VARCHAR(36)');
   await pool.query(await fs.readFile(new URL('../database/migrations/004_sales_payment_idempotency.sql', import.meta.url), 'utf8'));
+  const saleIdempotencyMigration = await fs.readFile(new URL('../database/migrations/005_sale_creation_idempotency.sql', import.meta.url), 'utf8');
+  // pg-mem lacks PostgreSQL RLS/DO and char_length support; PostgreSQL 16 validates the complete migration.
+  const emulatedSaleMigration = saleIdempotencyMigration
+    .split('ALTER TABLE public.venta_idempotencia ENABLE ROW LEVEL SECURITY;')[0]
+    .replace('CHECK (char_length(huella) = 64)', 'CHECK (huella IS NOT NULL)');
+  await pool.query(emulatedSaleMigration);
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
@@ -94,6 +101,7 @@ before(async () => {
 after(async () => pool?.end());
 
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
+const saleKey = () => `00000000-0000-4000-8000-${String(saleKeySequence++).padStart(12, '0')}`;
 
 async function withTransactionQueryFailure(fragment, work) {
   const originalConnect = pool.connect.bind(pool);
@@ -128,7 +136,7 @@ async function createDraftSale() {
       .send({ cashRegisterId: 1, initialAmount: 200 });
     assert.equal(opened.status, 201);
   }
-  const created = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
+  const created = await request(app).post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', saleKey()).send({ cashRegisterId: 1 });
   assert.equal(created.status, 201);
   const sale = await request(app).post(`/api/ventas/${created.body.data.id}/items`).set(auth(tokens.cashier))
     .send({ productId: ids.rice, quantity: 1 });
@@ -144,8 +152,8 @@ test('health usa el contrato uniforme', async () => {
   assert.equal(response.body.data.database, 'connected');
 });
 
-test('CORS permite el encabezado Idempotency-Key que requiere el pago del POS', async () => {
-  const response = await request(app).options('/api/ventas/1/pagos')
+test('CORS permite Idempotency-Key en creación de venta y en pagos del POS', async () => {
+  const response = await request(app).options('/api/ventas')
     .set('Origin', 'http://localhost:5173')
     .set('Access-Control-Request-Method', 'POST')
     .set('Access-Control-Request-Headers', 'authorization,content-type,idempotency-key');
@@ -362,7 +370,7 @@ test('flujo completo de apertura, venta, pago, inventario, comprobante y cierre'
     .send({ cashRegisterId: 1, initialAmount: 100 });
   assert.equal(duplicate.status, 409);
 
-  const created = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
+  const created = await request(app).post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', saleKey()).send({ cashRegisterId: 1 });
   assert.equal(created.status, 201);
   const saleId = created.body.data.id;
 
@@ -748,10 +756,50 @@ test('reintentar la creacion de una venta recupera el mismo borrador', async () 
   const sale = await createDraftSale();
   const before = (await pool.query("SELECT count(*)::int AS count FROM venta WHERE id_usuario=(SELECT id_usuario FROM usuario WHERE usuario='mlopez') AND id_caja=1 AND estado='EN_PROCESO'")).rows[0].count;
 
-  const repeated = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
+  const repeated = await request(app).post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', saleKey()).send({ cashRegisterId: 1 });
   assert.equal(repeated.status, 201);
   assert.equal(repeated.body.data.id, sale.id);
   assert.equal((await pool.query("SELECT count(*)::int AS count FROM venta WHERE id_usuario=(SELECT id_usuario FROM usuario WHERE usuario='mlopez') AND id_caja=1 AND estado='EN_PROCESO'")).rows[0].count, before);
 
   await request(app).post(`/api/ventas/${sale.id}/anular`).set(auth(tokens.cashier)).expect(200);
+});
+
+test('creación idempotente repite el resultado y rechaza reutilizar la clave con otro contenido', async () => {
+  const sale = await createDraftSale();
+  await request(app).post(`/api/ventas/${sale.id}/anular`).set(auth(tokens.cashier)).expect(200);
+  const key = saleKey();
+  const body = { cashRegisterId: 1 };
+  const initial = await request(app).post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', key).send(body);
+  assert.equal(initial.status, 201);
+  const salesBeforeReplay = (await pool.query('SELECT count(*)::int AS count FROM venta')).rows[0].count;
+
+  const replay = await request(app).post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', key).send(body);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.data.id, initial.body.data.id);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta')).rows[0].count, salesBeforeReplay);
+
+  const conflict = await request(app).post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', key).send({ cashRegisterId: 2 });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.code, 'IDEMPOTENCY_KEY_REUSED');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta')).rows[0].count, salesBeforeReplay);
+  await request(app).post(`/api/ventas/${initial.body.data.id}/anular`).set(auth(tokens.cashier)).expect(200);
+});
+
+test('creación idempotente requiere una clave UUID válida', async () => {
+  const before = (await pool.query('SELECT count(*)::int AS count FROM venta')).rows[0].count;
+  const missing = await request(app).post('/api/ventas').set(auth(tokens.cashier)).send({ cashRegisterId: 1 });
+  assert.equal(missing.status, 400);
+  const invalid = await request(app).post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', 'invalid').send({ cashRegisterId: 1 });
+  assert.equal(invalid.status, 400);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta')).rows[0].count, before);
+});
+
+test('fallo de almacenamiento de clave devuelve error genérico sin exponer SQL ni infraestructura', async () => {
+  const response = await withTransactionQueryFailure('SELECT huella, id_venta FROM public.venta_idempotencia', () => request(app)
+    .post('/api/ventas').set(auth(tokens.cashier)).set('Idempotency-Key', saleKey()).send({ cashRegisterId: 1 }));
+  assert.equal(response.status, 500);
+  assert.equal(response.body.code, 'INTERNAL_ERROR');
+  assert.equal(response.body.message, 'Error interno del servidor.');
+  assert.equal(JSON.stringify(response.body).includes('TEST_SIMULATED_FAILURE'), false);
+  assert.equal(JSON.stringify(response.body).includes('venta_idempotencia'), false);
 });

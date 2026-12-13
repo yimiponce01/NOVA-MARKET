@@ -1,0 +1,21 @@
+flowchart LR
+  POS[POS React]
+  API[Express API]
+  Route[Ruta POST /api/ventas<br/>Supabase Auth + rol CAJERO]
+  Compose[composition.js]
+  UseCase[sale-creation.service<br/>valida clave y calcula huella]
+  Port{{ISaleRepository}}
+  Adapter[SaleRepository<br/>transacción PostgreSQL]
+  DB[(PostgreSQL<br/>venta, cierre_caja,<br/>venta_idempotencia, auditoria)]
+  DTO[sales.service.getSale<br/>DTO con pagos y comprobante]
+
+  POS -->|HTTP + Idempotency-Key| API
+  API --> Route
+  Route --> UseCase
+  Compose -. crea e inyecta .-> UseCase
+  UseCase --> Port
+  Adapter -. implementa .-> Port
+  Adapter --> DB
+  Route --> DTO
+  DTO --> DB
+  API -->|respuesta JSON| POS

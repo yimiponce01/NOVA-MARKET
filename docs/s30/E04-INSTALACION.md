@@ -69,6 +69,7 @@ corepack.cmd pnpm seed:demo
 ```
 
 El migrador oficial aplica los SQL pendientes en orden lexicográfico, dentro de transacciones, y registra cada migración en `public.schema_migration`. En esta versión el orden fue 001 → 002 → 003 → 004. La migración 003 necesita `auth.users`; la 004 añade la clave UUID de idempotencia del pago. Los seeds modifican datos: no los ejecutes en producción ni en una base compartida. `seed:demo` crea datos ficticios y un perfil CAJERO; el registro Auth con su correo vincula la identidad al perfil y conserva el rol obtenido desde PostgreSQL.
+La migración 005 (`005_sale_creation_idempotency.sql`) se incorporó después de la validación histórica E04 como parte de S26. En una instalación limpia actual, el migrador aplica 001 → 002 → 003 → 004 → 005. La evidencia histórica enlazada conserva el alcance y resultados de su commit original.
 
 La validación confirmó 22 tablas, 25 claves foráneas, el vínculo Auth/perfil y los objetos de idempotencia. No se cambió el esquema ni se alteraron roles durante el recorrido.
 

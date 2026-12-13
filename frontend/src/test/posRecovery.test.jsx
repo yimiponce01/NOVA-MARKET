@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
+const { apiMock, authMock } = vi.hoisted(() => ({ apiMock: vi.fn(), authMock: { session: { user: { id_usuario: 1 } } } }));
 vi.mock('../hooks/useApi.js', () => ({ useApi: () => apiMock }));
+vi.mock('../context/useAuth.js', () => ({ useAuth: () => authMock }));
 
 import PosPage from '../pages/PosPage.jsx';
 
@@ -24,6 +25,7 @@ describe('recuperacion del POS', () => {
   beforeEach(() => {
     localStorage.clear();
     apiMock.mockReset();
+    authMock.session.user.id_usuario = 1;
     vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000071');
   });
 
@@ -114,5 +116,61 @@ describe('recuperacion del POS', () => {
     expect(paymentCalls).toHaveLength(1);
     expect(confirmCalls).toBe(1);
     expect(receiptCalls).toBe(2);
+  });
+
+  it('recarga y repite la creación con la misma clave si se perdió la respuesta del servidor', async () => {
+    let committedSale = null;
+    let createCalls = 0;
+    const keys = [];
+    apiMock.mockImplementation(async (path, options = {}) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [{ id: 1, code: 'A1', name: 'Arroz', price: total, stock: 4, status: 'DISPONIBLE' }];
+      if (path === '/ventas' && options.method === 'POST') {
+        createCalls += 1;
+        keys.push(options.headers['Idempotency-Key']);
+        if (!committedSale) {
+          committedSale = draft({ id: 88, items: [] });
+          throw new Error('Respuesta de creación interrumpida después del commit');
+        }
+        return committedSale;
+      }
+      if (path === '/ventas/88/items') return draft({ id: 88 });
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    const first = render(<PosPage />);
+    fireEvent.change(await screen.findByPlaceholderText(/escanea o escribe/i), { target: { value: 'Arroz' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Arroz/ }));
+    const pendingKey = 'nova-market-pos-pending-creation-1';
+    await waitFor(() => expect(localStorage.getItem(pendingKey)).not.toBeNull());
+    const saved = JSON.parse(localStorage.getItem(pendingKey));
+    first.unmount();
+    cleanup();
+
+    render(<PosPage />);
+    await waitFor(() => expect(localStorage.getItem('nova-market-pos-active-sale')).toBe('88'));
+    expect(createCalls).toBe(2);
+    expect(keys).toEqual([saved.idempotencyKey, saved.idempotencyKey]);
+    expect(localStorage.getItem(pendingKey)).toBeNull();
+  });
+
+  it('no reanuda una solicitud pendiente guardada por otro usuario del navegador', async () => {
+    const previousUserKey = 'nova-market-pos-pending-creation-1';
+    localStorage.setItem(previousUserKey, JSON.stringify({
+      actorId: 1,
+      idempotencyKey: '00000000-0000-4000-8000-000000000091',
+      cashRegisterId: 1,
+    }));
+    authMock.session.user.id_usuario = 2;
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [];
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(<PosPage />);
+    await screen.findByText(/Buscar por código o nombre/i);
+    expect(apiMock.mock.calls.some(([path]) => path === '/ventas')).toBe(false);
+    expect(localStorage.getItem(previousUserKey)).not.toBeNull();
   });
 });

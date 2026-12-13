@@ -1,14 +1,19 @@
 import { AlertTriangle, Check, Minus, Plus, Search, ShoppingCart, Trash2, WalletCards } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
+import { useAuth } from '../context/useAuth.js';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
 
 const ACTIVE_SALE_KEY = 'nova-market-pos-active-sale';
+const PENDING_CREATION_KEY = 'nova-market-pos-pending-creation';
+const pendingCreationKeyFor = (userId) => `${PENDING_CREATION_KEY}-${userId}`;
 const paymentKeyFor = (saleId) => `nova-market-pos-payment-${saleId}`;
 
 export default function PosPage() {
   const api = useApi();
+  const { session } = useAuth();
+  const actorId = session?.user?.id_usuario;
   const [cash, setCash] = useState({ loading: true, data: null, error: '' });
   const [products, setProducts] = useState([]);
   const [query, setQuery] = useState('');
@@ -45,10 +50,34 @@ export default function PosPage() {
       setCash({ loading: false, data: cashState, error: '' });
       setProducts(catalog);
       const savedSaleId = localStorage.getItem(ACTIVE_SALE_KEY);
+      if (!savedSaleId) {
+        const pendingStorageKey = pendingCreationKeyFor(actorId);
+        const pendingRaw = localStorage.getItem(pendingStorageKey);
+        if (pendingRaw) {
+          try {
+            const pending = JSON.parse(pendingRaw);
+            if (pending?.actorId !== actorId || !pending?.idempotencyKey || !Number.isInteger(pending.cashRegisterId) || pending.cashRegisterId <= 0) {
+              throw new Error('La solicitud de venta pendiente no es válida.');
+            }
+            const recoveredCreation = await api('/ventas', {
+              method: 'POST',
+              headers: { 'Idempotency-Key': pending.idempotencyKey },
+              body: { cashRegisterId: pending.cashRegisterId },
+            });
+            setSale(recoveredCreation);
+            localStorage.setItem(ACTIVE_SALE_KEY, String(recoveredCreation.id));
+            localStorage.removeItem(pendingStorageKey);
+          } catch {
+            setRecoveryError('Hay una solicitud de venta sin respuesta confirmada. Reintenta la recuperación antes de iniciar otra.');
+          }
+        }
+      }
       if (savedSaleId) {
         try {
           if (!/^\d+$/.test(savedSaleId) || Number(savedSaleId) <= 0) throw new Error('ID de venta local inválido.');
           const recovered = await api(`/ventas/${savedSaleId}`);
+          // Sale ID is durable; discard a stale marker left between the two localStorage writes.
+          localStorage.removeItem(pendingCreationKeyFor(actorId));
           if (recovered.receipt) {
             clearSale(recovered.id);
             notify(`La venta ${recovered.id} ya está completada con comprobante ${recovered.receipt.serie}-${recovered.receipt.numero}.`);
@@ -84,8 +113,21 @@ export default function PosPage() {
     if (sale) return sale;
     if (recoveryError) throw new Error('Recupera la venta pendiente antes de iniciar otra.');
     if (!cash.data) throw new Error('Debes abrir la caja antes de iniciar una venta.');
-    const created = await api('/ventas', { method: 'POST', body: { cashRegisterId: cash.data.cashRegisterId } });
+    if (!actorId) throw new Error('No se pudo identificar al usuario autenticado para recuperar la venta.');
+    const pendingStorageKey = pendingCreationKeyFor(actorId);
+    let pending;
+    try { pending = JSON.parse(localStorage.getItem(pendingStorageKey) || 'null'); } catch { pending = null; }
+    if (!pending || pending.actorId !== actorId || !pending.idempotencyKey || !Number.isInteger(pending.cashRegisterId)) {
+      pending = { actorId, idempotencyKey: crypto.randomUUID(), cashRegisterId: cash.data.cashRegisterId };
+      localStorage.setItem(pendingStorageKey, JSON.stringify(pending));
+    }
+    const created = await api('/ventas', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': pending.idempotencyKey },
+      body: { cashRegisterId: pending.cashRegisterId },
+    });
     saveSale(created);
+    localStorage.removeItem(pendingStorageKey);
     return created;
   };
 

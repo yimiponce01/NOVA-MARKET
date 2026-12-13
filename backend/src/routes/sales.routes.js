@@ -6,7 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/response.js';
 import { validate } from '../validators/validate.js';
 import * as service from '../services/sales.service.js';
-import { paymentProcessor } from '../composition.js';
+import { paymentProcessor, saleCreationService } from '../composition.js';
 
 const sales = Router();
 const receipts = Router();
@@ -25,8 +25,10 @@ const clientSchema = z.object({
 const receiptSchema = z.object({ saleId: z.coerce.number().int().positive(), type: z.enum(['BOLETA', 'FACTURA']), client: clientSchema.optional().nullable() });
 
 sales.use(authenticate, authorize('CAJERO'));
-sales.post('/', validate(z.object({ cashRegisterId: z.coerce.number().int().positive() })), asyncHandler(async (req, res) =>
-  ok(res, await service.createSale(req.body, { userId: req.user.sub, ip: req.ip }), 'Venta iniciada.', 201)));
+sales.post('/', validate(z.object({ cashRegisterId: z.coerce.number().int().positive() })), asyncHandler(async (req, res) => {
+  const result = await saleCreationService.create(req.body, { userId: req.user.sub, ip: req.ip }, req.get('Idempotency-Key'));
+  return ok(res, result.sale, result.replayed ? 'Reintento de venta recuperado.' : 'Venta iniciada.', result.replayed ? 200 : 201);
+}));
 sales.get('/:id', asyncHandler(async (req, res) => ok(res, await service.getSale(Number(req.params.id), req.user.sub), 'Venta consultada.')));
 sales.post('/:id/items', validate(itemSchema), asyncHandler(async (req, res) =>
   ok(res, await service.setSaleItem(Number(req.params.id), req.body, { userId: req.user.sub, ip: req.ip }), 'Producto actualizado en la venta.')));

@@ -29,7 +29,7 @@ git switch --detach $commitValidado
 git rev-parse HEAD
 ```
 
-No valides un clon de `main` si el cambio esperado aun no se publico. La migracion 004 debe estar incluida en ese commit.
+No valides un clon de `main` si el cambio esperado aun no se publico. Las migraciones 004 y 005 deben estar incluidas en ese commit.
 
 ## Preparacion inicial
 
@@ -55,7 +55,7 @@ Para Supabase local, la URL de base de datos se obtiene de `supabase status`; `D
 
 ## Entorno local completo con Supabase Auth
 
-El Compose raiz solo ejecuta PostgreSQL estandar: no crea `auth.users` ni el servicio Auth. Para validar el login y aplicar las cuatro migraciones se necesita Supabase CLI y Docker Desktop. En Windows, instala la CLI por Scoop si aun no esta instalada:
+El Compose raiz solo ejecuta PostgreSQL estandar: no crea `auth.users` ni el servicio Auth. Para validar el login y aplicar las cinco migraciones se necesita Supabase CLI y Docker Desktop. En Windows, instala la CLI por Scoop si aun no esta instalada:
 
 ```powershell
 scoop bucket add supabase https://github.com/supabase/scoop-bucket.git
@@ -82,7 +82,7 @@ Set-Location D:\NOVA-MARKET\backend
 corepack.cmd pnpm migrate
 ```
 
-El ejecutor oficial recorre todos los SQL pendientes en orden lexicografico y cada migracion se aplica junto con su registro en una transaccion. El orden requerido es `001_initial_schema.sql`, `002_support_functions.sql`, `003_supabase_auth.sql` y `004_sales_payment_idempotency.sql`. La 003 necesita `auth.users`; la 004 agrega la columna UUID y el indice unico que requiere la idempotencia del servicio. El comando no selecciona una migracion individual. No lo uses en bases compartidas sin conciliar antes su esquema e historial.
+El ejecutor oficial recorre todos los SQL pendientes en orden lexicografico y cada migracion se aplica junto con su registro en una transaccion. El orden requerido es `001_initial_schema.sql`, `002_support_functions.sql`, `003_supabase_auth.sql`, `004_sales_payment_idempotency.sql` y `005_sale_creation_idempotency.sql`. La 003 necesita `auth.users`; la 004 agrega la clave UUID de idempotencia de pagos y la 005 la de creacion de ventas. El comando no selecciona una migracion individual. No lo uses en bases compartidas sin conciliar antes su esquema e historial.
 
 Para preparar datos ficticios y acceder al POS desde una base de demostracion nueva, define contrasenas locales propias y temporales en `backend/.env` (`SEED_ADMIN_PASSWORD` y `DEMO_USER_PASSWORD`) y ejecuta los seeds solo contra esta base aislada:
 
@@ -126,7 +126,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Este PostgreSQL generico no incluye `auth.users`, por lo que no sirve para las cuatro migraciones ni para probar Auth. Para el flujo completo usa Supabase local. El entorno `backend/tests/postgres` es PostgreSQL estandar aislado y ejecuta solo el conjunto compatible que documenta su README.
+Este PostgreSQL generico no incluye `auth.users`, por lo que no sirve para las cinco migraciones ni para probar Auth. Para el flujo completo usa Supabase local. El entorno `backend/tests/postgres` es PostgreSQL estandar aislado y ejecuta solo el conjunto compatible que documenta su README.
 
 ## Seeds y datos de demostracion
 
@@ -198,4 +198,4 @@ El estado por funcionalidad sigue el Excel `docs/NOVA_MARKET_Inventario_y_Plan_A
 - [Evidencias E2E de Sesión 30](docs/s30/evidence/README.md)
 - [Informe de clon limpio E04](docs/s30/evidence/E04-validacion-clon-limpio.md)
 
-E04 fue validado desde un clon independiente en el commit base `6c4f04666467a88cdc7f7be5757d263758c49c31`: se ejecutaron las cuatro migraciones, Auth local, el flujo del POS con persistencia PostgreSQL, suites, smoke test y build. El informe enlazado distingue pruebas automatizadas de recorrido funcional e incluye las limitaciones observadas. La validación no corresponde a producción ni a Supabase alojado.
+E04 fue validado desde un clon independiente en el commit base `6c4f04666467a88cdc7f7be5757d263758c49c31`: en esa validacion se ejecutaron las migraciones 001-004, Auth local, el flujo del POS con persistencia PostgreSQL, suites, smoke test y build. El informe enlazado distingue pruebas automatizadas de recorrido funcional e incluye las limitaciones observadas. La validación no corresponde a producción ni a Supabase alojado.

@@ -14,6 +14,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL report validation failed.' }
   node tests/postgres/validate-products.mjs
   if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL product validation failed.' }
+  node tests/postgres/validate-sale-idempotency.mjs
+  if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL sale idempotency validation failed.' }
 } finally {
   if ($null -eq $previousDatabaseUrl) { Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue }
   else { $env:DATABASE_URL = $previousDatabaseUrl }
