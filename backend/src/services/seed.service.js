@@ -1,5 +1,41 @@
 import bcrypt from 'bcryptjs';
 
+const loginDemoEmail = 'admin123@gmail.com';
+const loginDemoUsername = 'admin123';
+
+export async function seedLoginDemoUser(db, { password, nodeEnv = process.env.NODE_ENV || 'development' }) {
+  if (nodeEnv.toLowerCase() === 'production') {
+    throw new Error('La cuenta demo de inicio de sesión está deshabilitada en producción.');
+  }
+  if (typeof password !== 'string' || password.length < 8 || password.length > 100) {
+    throw new Error('La contraseña demo debe tener entre 8 y 100 caracteres.');
+  }
+
+  const role = await db.query("SELECT id_rol FROM rol WHERE nombre='ADMINISTRADOR'");
+  if (!role.rowCount) throw new Error('Falta el rol ADMINISTRADOR; ejecuta primero pnpm seed.');
+
+  const matches = await db.query(`SELECT id_usuario,correo,usuario FROM usuario
+    WHERE LOWER(correo)=LOWER($1) OR LOWER(usuario)=LOWER($2) FOR UPDATE`,
+  [loginDemoEmail, loginDemoUsername]);
+  const target = matches.rows.find((user) => user.correo?.toLowerCase() === loginDemoEmail);
+  if (matches.rows.length > 1 || matches.rows.some((user) => user.correo?.toLowerCase() !== loginDemoEmail)) {
+    throw new Error('La cuenta demo no se modificó: el correo o usuario está asociado a otra cuenta.');
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  if (target) {
+    await db.query(`UPDATE usuario SET id_rol=$2,nombre='Administración',apellido='Demo',correo=$3,
+      usuario=$4,contrasena_hash=$5,estado='ACTIVO' WHERE id_usuario=$1`,
+    [target.id_usuario, role.rows[0].id_rol, loginDemoEmail, loginDemoUsername, passwordHash]);
+    return { id: target.id_usuario, email: loginDemoEmail, username: loginDemoUsername, action: 'updated' };
+  }
+
+  const inserted = await db.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash,estado)
+    VALUES ($1,'Administración','Demo',$2,$3,$4,'ACTIVO') RETURNING id_usuario`,
+  [role.rows[0].id_rol, loginDemoEmail, loginDemoUsername, passwordHash]);
+  return { id: inserted.rows[0].id_usuario, email: loginDemoEmail, username: loginDemoUsername, action: 'created' };
+}
+
 export async function seedDatabase(db, { adminPassword, demoPassword, nodeEnv = process.env.NODE_ENV || 'development' }) {
   if (!adminPassword || adminPassword.length < 8) {
     throw new Error('SEED_ADMIN_PASSWORD debe tener al menos 8 caracteres.');

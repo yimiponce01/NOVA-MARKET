@@ -1,8 +1,9 @@
-import { assertRuntimeEnv, env } from './config/env.js';
+import { assertRuntimeEnv, getSafeConfigSummary } from './config/env.js';
 
 async function start() {
+  let config;
   try {
-    assertRuntimeEnv();
+    config = assertRuntimeEnv();
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     console.error(error.message);
@@ -11,8 +12,10 @@ async function start() {
   }
 
   const { default: app } = await import('./app.js');
-  const port = env.port;
-  app.listen(port, () => console.log(`NOVA API escuchando en http://localhost:${port}`));
+  const port = config.port;
+  app.listen(port, () => {
+    console.log(`NOVA API escuchando en http://localhost:${port}`, JSON.stringify(getSafeConfigSummary(config)));
+  });
 }
 
 await start();

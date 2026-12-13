@@ -1,49 +1,58 @@
-# Sesión 26 - contrato del registro de venta
+# Sesión 26 — Contratos, errores e idempotencia de ventas
 
-Aplicación acotada de Sesión 26 al caso de uso existente `POST /api/ventas`. La implementación sigue siendo Node.js/Express y PostgreSQL; no declara integraciones externas de pago ni emisión fiscal.
+## Adaptación académica
 
-## Requisitos
+El caso docente de una mesa de incidencias se adapta al dominio autorizado de NOVA MARKET: el registro de una venta. No se implementa ni se afirma que exista un módulo de incidencias. Las ideas evaluadas son contratos explícitos, idempotencia persistente, puertos/adaptadores, errores seguros y configuración validada.
 
-- Node.js 20 o superior y Corepack/pnpm 10.34.3, según el README raíz.
-- Dependencias restauradas desde los lockfiles de `backend` y `frontend` con `corepack pnpm install --frozen-lockfile`.
-- Variables locales configuradas en `backend/.env`; el servidor valida `DATABASE_URL` o `DB_PASSWORD`, `JWT_SECRET` y límites de producto antes de escuchar.
-- PostgreSQL con las migraciones aplicadas. `003_sale_idempotency.sql` añade el almacenamiento de claves.
-- La suite backend usa Node Test Runner, Supertest y pg-mem; no necesita una base PostgreSQL local.
+## Alcance implementado
 
-## Comandos reproducibles
+- `POST /api/ventas` inicia o recupera el borrador activo del cajero y caja autenticados.
+- `Idempotency-Key` es obligatorio y debe ser un UUID.
+- La clave se vincula a `usuario.id_usuario`, a una huella SHA-256 del contenido normalizado (`cashRegisterId`) y a la venta resultante.
+- La primera solicitud devuelve HTTP 201; el replay idéntico devuelve HTTP 200 y el mismo DTO; reutilizar clave con otro contenido devuelve HTTP 409 `IDEMPOTENCY_KEY_REUSED`.
+- La transacción bloquea el turno abierto antes de crear/reutilizar un borrador. Esto serializa la operación con el cierre de caja.
+- La migración 005 respalda la garantía mediante clave primaria compuesta, claves foráneas e índice. La tabla tiene RLS habilitado y no otorga acceso a roles de la API Supabase; el backend debe conectarse con el rol propietario de la tabla.
+- La creación pendiente se conserva en `localStorage` bajo una clave específica del `id_usuario` autenticado hasta recibir una respuesta definitiva. Después de recargar, el POS repite el mismo cuerpo y clave; otra cuenta del mismo navegador no retoma esa solicitud. Las claves de creación y de pago son independientes.
+- El DTO de `GET /api/ventas/:id` conserva pagos y comprobante para recuperar el POS.
 
-Desde PowerShell, en la raíz:
+## Arquitectura actual
+
+La ruta Express autentica con Supabase Auth y autoriza CAJERO. `composition.js` crea `SaleRepository` e inyecta el puerto en `sale-creation.service.js`. El servicio calcula huella y valida la clave; el adaptador PostgreSQL opera la transacción y audita la venta nueva. El DTO final se obtiene mediante `sales.service.getSale`, evitando duplicar la construcción de la respuesta.
+
+Los detalles de persistencia y contratos están en [CONTRATO-VENTA.md](CONTRATO-VENTA.md). Las decisiones están en [ADR-026-VENTA-IDEMPOTENCIA.md](ADR-026-VENTA-IDEMPOTENCIA.md). Las responsabilidades y diagramas separados están explicados en [DIAGRAMAS.md](DIAGRAMAS.md), [componentes_s26.mmd](componentes_s26.mmd) y [secuencias_s26.mmd](secuencias_s26.mmd). La relación requisito-código-prueba-evidencia está en [TRAZABILIDAD.md](TRAZABILIDAD.md).
+
+## Migraciones e instalación
+
+En un Supabase local nuevo, el migrador oficial aplica en orden lexicográfico `001_initial_schema.sql`, `002_support_functions.sql`, `003_supabase_auth.sql`, `004_sales_payment_idempotency.sql` y `005_sale_creation_idempotency.sql`. La migración 003 requiere Supabase Auth (`auth.users`). No renumere migraciones ni ejecute el migrador contra una base compartida cuyo esquema e historial no hayan sido conciliados.
+
+Desde PowerShell:
 
 ```powershell
-Set-Location backend
-corepack pnpm install --frozen-lockfile
-corepack pnpm test
-Set-Location ..\frontend
-corepack pnpm install --frozen-lockfile
-corepack pnpm test
-corepack pnpm build
-```
-
-La suite PostgreSQL dedicada requiere Docker Desktop y utiliza únicamente su base de pruebas aislada. Incluye la prueba concurrente de ventas descrita abajo:
-
-```powershell
-Set-Location backend\tests\postgres
+Set-Location .\backend
+corepack.cmd pnpm migrate
+corepack.cmd pnpm test
+Set-Location .\tests\postgres
 .\start.ps1
-.\test.ps1
-.\stop.ps1
+.\check.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 ```
 
-## Evidencia PostgreSQL real
+`pnpm migrate` aplica todos los SQL pendientes; no permite seleccionar solo 005. La validación PostgreSQL utiliza una base separada y no ejecuta 003 porque el PostgreSQL de pruebas no contiene `auth.users`. Los scripts PostgreSQL verifican host `127.0.0.1`, puerto 55432, base `nova_market_test` y usuario de pruebas antes de conectar.
 
-Verificada el 2026-12-11 con `.\test.ps1` contra PostgreSQL 16 en `nova_market_test`, usuario `nova_market_test_user`, host cliente `127.0.0.1`, puerto `55432`. La suite confirmó las migraciones 001, 002 y 003. Dos solicitudes concurrentes Express/Supertest, con el mismo usuario, `Idempotency-Key` y cuerpo, respondieron `201`, con el mismo ID de venta; las consultas a PostgreSQL encontraron una fila `venta` y una fila `venta_idempotencia`. La misma clave con otro `cashRegisterId` respondió `409 IDEMPOTENCY_KEY_REUSED` y los conteos persistieron en uno. El harness verificó que los fixtures únicos quedaron eliminados (cero roles, usuarios, cajas y claves de prueba).
+Para frontend, desde `frontend`, ejecute `corepack.cmd pnpm test` y `corepack.cmd pnpm build`. Para la ejecución funcional con autenticación, prepare Supabase local siguiendo [la guía raíz](../../README.md) y configure backend/frontend a esa misma instancia.
 
-Esta ejecución verifica concurrencia real en el adaptador PostgreSQL y el camino HTTP, no solo el contrato simulado de pg-mem. No equivale a carga o estrés concurrente, ni extiende la garantía a edición, pagos, confirmación o emisión de comprobantes. La suite pg-mem continúa cubriendo validación, autorización, reintento secuencial, conflicto y forma pública del error; pg-mem por sí solo no valida bloqueo/concurrencia de PostgreSQL.
+## Evidencia y límites
 
-## Contenido
+Los resultados de esta integración se registran en [evidencias/RESULTADOS-VALIDACION.md](evidencias/RESULTADOS-VALIDACION.md). Las pruebas automatizadas PostgreSQL, las pruebas frontend de recuperación y la suite backend no equivalen a una nueva prueba E2E con navegador real. El test de concurrencia controla el bloqueo de fila en PostgreSQL; no afirma una medición de carga.
 
-- [Contrato HTTP](CONTRATO-VENTA.md): precondiciones, DTO, errores y garantías.
-- [Diagramas](DIAGRAMAS.md): dependencias y secuencias normal y fallida.
-- [ADR-026](ADR-026-VENTA-IDEMPOTENCIA.md): alternativas y consecuencias.
-- [Matriz de trazabilidad](TRAZABILIDAD.md): requisito a componente y evidencia.
+## Autoevaluación preliminar
 
-El middleware público conserva el formato existente `{ success, data, message, code, details? }`. Los detalles SQL y las excepciones internas solo se escriben en logs del servidor, que deben permanecer protegidos. La exclusión de secretos se mantiene en el `.gitignore` raíz (`.env`, `.env.*`, excepto `.env.example`); los ejemplos contienen solo valores vacíos o no sensibles.
+| Criterio | Puntaje | Sustento y límite |
+|---|---:|---|
+| Pertinencia técnica | 7/7 | Contratos, persistencia, concurrencia y errores se aplican a ventas según la adaptación autorizada. |
+| Completitud y coherencia | 5/6 | Flujo API/DB y recuperación POS implementados; la recarga se simuló con remount en jsdom, no en navegador E2E real. |
+| Trazabilidad y evidencia | 3/4 | Matriz y salidas reales de pruebas enlazadas; no se fabricaron capturas de ejecución. |
+| Reproducibilidad y revisión | 2/3 | Suites y harness aislado ejecutables; revisión humana por pares pendiente. |
+| **Total preliminar** | **17/20** | No es calificación del profesor ni aprobación de revisión humana. |
+
+La revisión por pares sigue pendiente de un compañero real. No hay aprobación humana registrada en esta documentación.

@@ -1,177 +1,169 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import os from 'node:os';
-import path from 'node:path';
-import jwt from 'jsonwebtoken';
 import pg from 'pg';
-import request from 'supertest';
+import { setPool, closePool, transaction } from '../../src/config/database.js';
+import { SaleRepository } from '../../src/repositories/sale.repository.js';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL must be supplied by tests/postgres/test.ps1.');
+const parsed = new URL(databaseUrl);
+assert.equal(parsed.hostname, '127.0.0.1');
+assert.equal(parsed.port, '55432');
+assert.equal(parsed.pathname, '/nova_market_test');
+assert.equal(decodeURIComponent(parsed.username), 'nova_market_test_user');
 
-const connection = new URL(databaseUrl);
-assert.equal(connection.hostname, '127.0.0.1', 'Test connection must use loopback only.');
-assert.equal(connection.port, '55432', 'Test connection must use the dedicated test port.');
-assert.equal(connection.pathname, '/nova_market_test', 'Refusing to connect to a non-test database.');
-assert.equal(decodeURIComponent(connection.username), 'nova_market_test_user', 'Refusing to use a non-test database user.');
-
-const testSecret = `${randomUUID()}-${randomUUID()}-${randomUUID()}`;
-process.env.DOTENV_CONFIG_PATH = path.join(os.tmpdir(), `nova-market-no-env-${randomUUID()}`);
-process.env.NODE_ENV = 'test';
-process.env.JWT_SECRET = testSecret;
-process.env.CORS_ORIGINS = 'http://localhost:5173';
-
-const { Pool } = pg;
-const pool = new Pool({ connectionString: databaseUrl, max: 5 });
-const suffix = randomUUID().replaceAll('-', '');
-const roleName = `S26_CONCURRENCY_${suffix}`;
-const username = `s26_${suffix.slice(0, 25)}`;
-const cashCode = `S26${suffix.slice(0, 7)}`;
-const secondCashCode = `S26${suffix.slice(7, 14)}`;
-const idempotencyKey = `s26:${randomUUID()}`;
+const pool = new pg.Pool({ connectionString: databaseUrl, max: 8 });
+setPool(pool);
+const repository = new SaleRepository();
+const suffix = randomUUID().replaceAll('-', '').slice(0, 6);
 let roleId;
 let userId;
-let cashRegisterId;
-let secondCashRegisterId;
+let secondUserId;
+let cashId;
 let shiftId;
-
-async function createFixtures() {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    roleId = (await client.query(
-      'INSERT INTO rol(nombre,descripcion) VALUES ($1,$2) RETURNING id_rol',
-      [roleName, 'Fixture ficticio para prueba de concurrencia Sesión 26'],
-    )).rows[0].id_rol;
-    userId = (await client.query(
-      `INSERT INTO usuario(id_rol,nombre,apellido,usuario,contrasena_hash)
-       VALUES ($1,'Prueba','Concurrencia',$2,'fixture-no-login') RETURNING id_usuario`,
-      [roleId, username],
-    )).rows[0].id_usuario;
-    cashRegisterId = (await client.query(
-      'INSERT INTO caja(codigo,descripcion) VALUES ($1,$2) RETURNING id_caja',
-      [cashCode, `Fixture idempotencia ${suffix}`],
-    )).rows[0].id_caja;
-    secondCashRegisterId = (await client.query(
-      'INSERT INTO caja(codigo,descripcion) VALUES ($1,$2) RETURNING id_caja',
-      [secondCashCode, `Fixture idempotencia alternativa ${suffix}`],
-    )).rows[0].id_caja;
-    shiftId = (await client.query(
-      `INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial,estado)
-       VALUES ($1,$2,0,'ABIERTA') RETURNING id_cierre`,
-      [cashRegisterId, userId],
-    )).rows[0].id_cierre;
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-async function cleanupFixtures() {
-  if (userId) {
-    await pool.query('DELETE FROM auditoria WHERE id_usuario=$1', [userId]);
-    await pool.query('DELETE FROM venta_idempotencia WHERE id_usuario=$1', [userId]);
-    await pool.query('DELETE FROM venta WHERE id_usuario=$1', [userId]);
-  }
-  if (shiftId) await pool.query('DELETE FROM cierre_caja WHERE id_cierre=$1', [shiftId]);
-  if (cashRegisterId) await pool.query('DELETE FROM caja WHERE id_caja=$1', [cashRegisterId]);
-  if (secondCashRegisterId) await pool.query('DELETE FROM caja WHERE id_caja=$1', [secondCashRegisterId]);
-  if (userId) await pool.query('DELETE FROM usuario WHERE id_usuario=$1', [userId]);
-  if (roleId) await pool.query('DELETE FROM rol WHERE id_rol=$1', [roleId]);
-}
+let rollbackCash;
+let rollbackShift;
+let concurrentCash;
+let concurrentShift;
+let secondCash;
+let originalConnect;
 
 try {
-  const identity = (await pool.query(`SELECT current_database() AS database,current_user AS username,
-    inet_server_addr()::text AS server_address,current_setting('TimeZone') AS timezone`)).rows[0];
-  assert.equal(identity.database, 'nova_market_test');
-  assert.equal(identity.username, 'nova_market_test_user');
-  const migrations = await pool.query(`SELECT nombre FROM schema_migration
-    WHERE nombre IN ('001_initial_schema.sql','002_support_functions.sql','003_sale_idempotency.sql')
-    ORDER BY nombre`);
-  assert.deepEqual(migrations.rows.map((row) => row.nombre), [
-    '001_initial_schema.sql',
-    '002_support_functions.sql',
-    '003_sale_idempotency.sql',
+  const version = Number((await pool.query("SELECT current_setting('server_version_num') AS version")).rows[0].version);
+  assert.equal(Math.floor(version / 10000), 16, 'isolated integration server must be PostgreSQL 16');
+  const migration = await pool.query("SELECT 1 FROM schema_migration WHERE nombre='005_sale_creation_idempotency.sql'");
+  assert.equal(migration.rowCount, 1, 'migration 005 must be recorded in isolated database');
+  const table = await pool.query(`SELECT c.relrowsecurity FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='venta_idempotencia'`);
+  assert.equal(table.rows[0]?.relrowsecurity, true, 'idempotency table must have RLS enabled');
+  const clientGrants = await pool.query(`SELECT x.grantee, x.privilege_type FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(c.relacl, pg_catalog.acldefault('r',c.relowner))) x
+    WHERE n.nspname='public' AND c.relname='venta_idempotencia'
+      AND (x.grantee=0 OR x.grantee IN (SELECT oid FROM pg_catalog.pg_roles
+        WHERE rolname IN ('anon','authenticated','service_role')))`);
+  assert.equal(clientGrants.rowCount, 0, 'PUBLIC and Supabase API roles must have no direct table privileges');
+
+  roleId = (await pool.query('INSERT INTO rol(nombre,descripcion) VALUES ($1,$2) RETURNING id_rol', [`IDEM-${suffix}`, 'Isolated idempotency test role'])).rows[0].id_rol;
+  userId = (await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,usuario,contrasena_hash,estado)
+    VALUES ($1,'Idempotencia','Prueba',$2,'unused-test-hash','ACTIVO') RETURNING id_usuario`, [roleId, `idem_${suffix}`])).rows[0].id_usuario;
+  cashId = (await pool.query('INSERT INTO caja(codigo,descripcion) VALUES ($1,$2) RETURNING id_caja', [`I-${suffix}`, 'Isolated idempotency test register'])).rows[0].id_caja;
+  shiftId = (await pool.query(`INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial)
+    VALUES ($1,$2,0) RETURNING id_cierre`, [cashId, userId])).rows[0].id_cierre;
+  const actor = { userId, ip: '127.0.0.1' };
+  const key = randomUUID();
+  const fingerprint = 'a'.repeat(64);
+  const input = { userId, cashRegisterId: cashId, idempotencyKey: key, fingerprint };
+
+  const created = await repository.createOrReuse(input, actor);
+  const replay = await repository.createOrReuse(input, actor);
+  assert.equal(replay.saleId, created.saleId);
+  assert.equal(replay.replayed, true);
+  await assert.rejects(repository.createOrReuse({ ...input, fingerprint: 'b'.repeat(64) }, actor), (error) => error.code === 'IDEMPOTENCY_KEY_REUSED');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta WHERE id_usuario=$1', [userId])).rows[0].count, 1);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta_idempotencia WHERE id_usuario=$1 AND clave=$2', [userId, key])).rows[0].count, 1);
+
+  // A new key follows the established policy: reuse the user's active draft for this register.
+  const secondKey = randomUUID();
+  const second = await repository.createOrReuse({ ...input, idempotencyKey: secondKey }, actor);
+  assert.equal(second.saleId, created.saleId);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta WHERE id_usuario=$1', [userId])).rows[0].count, 1);
+
+  concurrentCash = (await pool.query('INSERT INTO caja(codigo,descripcion) VALUES ($1,$2) RETURNING id_caja', [`C-${suffix}`, 'Concurrent idempotency fixture'])).rows[0].id_caja;
+  concurrentShift = (await pool.query('INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial) VALUES ($1,$2,0) RETURNING id_cierre', [concurrentCash, userId])).rows[0].id_cierre;
+  const concurrentInput = { userId, cashRegisterId: concurrentCash, idempotencyKey: randomUUID(), fingerprint };
+  const beforeConcurrentCreate = (await pool.query('SELECT count(*)::int AS count FROM venta WHERE id_usuario=$1', [userId])).rows[0].count;
+  const [concurrentFirst, concurrentRetry] = await Promise.all([
+    repository.createOrReuse(concurrentInput, actor),
+    repository.createOrReuse(concurrentInput, actor),
   ]);
-  console.log('SALE IDEMPOTENCY MIGRATIONS:', JSON.stringify(migrations.rows.map((row) => row.nombre)));
-  console.log('SALE IDEMPOTENCY DATABASE:', JSON.stringify({
-    database: identity.database,
-    username: identity.username,
-    clientHost: connection.hostname,
-    clientPort: connection.port,
-  }));
+  assert.equal(concurrentFirst.saleId, concurrentRetry.saleId);
+  assert.equal([concurrentFirst.replayed, concurrentRetry.replayed].filter(Boolean).length, 1);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta WHERE id_usuario=$1', [userId])).rows[0].count, beforeConcurrentCreate + 1);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta_idempotencia WHERE id_usuario=$1 AND clave=$2', [userId, concurrentInput.idempotencyKey])).rows[0].count, 1);
 
-  await createFixtures();
-  const app = (await import('../../src/app.js')).default;
-  const token = jwt.sign({ sub: userId, role: 'CAJERO', username }, testSecret, { expiresIn: '2m' });
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    'Idempotency-Key': idempotencyKey,
-  };
-  const body = { cashRegisterId };
+  secondUserId = (await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,usuario,contrasena_hash,estado)
+    VALUES ($1,'Segundo','Cajero',$2,'unused-test-hash','ACTIVO') RETURNING id_usuario`, [roleId, `idem2_${suffix}`])).rows[0].id_usuario;
+  secondCash = (await pool.query('INSERT INTO caja(codigo,descripcion) VALUES ($1,$2) RETURNING id_caja', [`U-${suffix}`, 'User-scope idempotency fixture'])).rows[0].id_caja;
+  await pool.query('INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial) VALUES ($1,$2,0)', [secondCash, secondUserId]);
+  const sharedKey = randomUUID();
+  const firstUserResult = await repository.createOrReuse({ userId, cashRegisterId: cashId, idempotencyKey: sharedKey, fingerprint }, actor);
+  const secondUserResult = await repository.createOrReuse({ userId: secondUserId, cashRegisterId: secondCash, idempotencyKey: sharedKey, fingerprint }, { userId: secondUserId, ip: '127.0.0.1' });
+  assert.notEqual(firstUserResult.saleId, secondUserResult.saleId);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta_idempotencia WHERE clave=$1', [sharedKey])).rows[0].count, 2);
 
-  const [first, second] = await Promise.all([
-    request(app).post('/api/ventas').set(headers).send(body),
-    request(app).post('/api/ventas').set(headers).send(body),
-  ]);
-  assert.equal(first.status, 201, JSON.stringify(first.body));
-  assert.equal(second.status, 201, JSON.stringify(second.body));
-  assert.equal(first.body.success, true);
-  assert.equal(second.body.success, true);
-  assert.equal(first.body.data.id, second.body.data.id);
-  assert.equal(
-    [first, second].filter((response) => response.headers['idempotency-replayed'] === 'true').length,
-    1,
-  );
-
-  const saleId = first.body.data.id;
-  const persisted = await pool.query(`SELECT
-    (SELECT count(*)::int FROM venta WHERE id_usuario=$1) AS sales,
-    (SELECT count(*)::int FROM venta_idempotencia WHERE id_usuario=$1 AND clave=$2) AS idempotency_rows,
-    (SELECT id_venta FROM venta_idempotencia WHERE id_usuario=$1 AND clave=$2) AS linked_sale`,
-  [userId, idempotencyKey]);
-  assert.equal(persisted.rows[0].sales, 1);
-  assert.equal(persisted.rows[0].idempotency_rows, 1);
-  assert.equal(Number(persisted.rows[0].linked_sale), Number(saleId));
-  console.log('CONCURRENT RETRY:', JSON.stringify({
-    statusCodes: [first.status, second.status],
-    saleIds: [first.body.data.id, second.body.data.id],
-    saleRows: persisted.rows[0].sales,
-    idempotencyRows: persisted.rows[0].idempotency_rows,
-  }));
-
-  const conflict = await request(app).post('/api/ventas').set(headers)
-    .send({ cashRegisterId: secondCashRegisterId });
-  assert.equal(conflict.status, 409, JSON.stringify(conflict.body));
-  assert.equal(conflict.body.code, 'IDEMPOTENCY_KEY_REUSED');
-  const afterConflict = await pool.query(`SELECT
-    (SELECT count(*)::int FROM venta WHERE id_usuario=$1) AS sales,
-    (SELECT count(*)::int FROM venta_idempotencia WHERE id_usuario=$1 AND clave=$2) AS idempotency_rows`,
-  [userId, idempotencyKey]);
-  assert.equal(afterConflict.rows[0].sales, 1);
-  assert.equal(afterConflict.rows[0].idempotency_rows, 1);
-  console.log('DIFFERENT CONTENT:', JSON.stringify({
-    statusCode: conflict.status,
-    code: conflict.body.code,
-    saleRowsAfterConflict: afterConflict.rows[0].sales,
-    idempotencyRowsAfterConflict: afterConflict.rows[0].idempotency_rows,
-  }));
-  console.log('PASS: PostgreSQL concurrent sale idempotency checks passed.');
-} finally {
-  try {
-    await cleanupFixtures();
-    const cleanup = await pool.query(`SELECT
-      (SELECT count(*)::int FROM rol WHERE nombre=$1) AS roles,
-      (SELECT count(*)::int FROM usuario WHERE usuario=$2) AS users,
-      (SELECT count(*)::int FROM caja WHERE codigo IN ($3,$4)) AS registers,
-      (SELECT count(*)::int FROM venta_idempotencia WHERE clave=$5) AS idempotency_rows`,
-    [roleName, username, cashCode, secondCashCode, idempotencyKey]);
-    assert.deepEqual(cleanup.rows[0], { roles: 0, users: 0, registers: 0, idempotency_rows: 0 });
-    console.log('SALE FIXTURE CLEANUP:', JSON.stringify(cleanup.rows[0]));
-  } finally {
-    await pool.end();
+  // Simulate close owning the shift lock while sale creation starts concurrently.
+  const closer = await pool.connect();
+  await closer.query('BEGIN');
+  await closer.query('SELECT id_cierre FROM cierre_caja WHERE id_cierre=$1 AND estado=\'ABIERTA\' FOR UPDATE', [shiftId]);
+  const salesBeforeRace = (await pool.query('SELECT count(*)::int AS count FROM venta WHERE id_usuario=$1', [userId])).rows[0].count;
+  const raceKey = randomUUID();
+  const raceCreate = repository.createOrReuse({ ...input, idempotencyKey: raceKey }, actor);
+  let waitingForShiftLock = false;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const activity = await pool.query(`SELECT 1 FROM pg_catalog.pg_stat_activity
+      WHERE datname=current_database() AND wait_event_type='Lock'
+        AND query LIKE '%public.cierre_caja%' AND pid <> pg_backend_pid()`);
+    if (activity.rowCount) { waitingForShiftLock = true; break; }
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
+  assert.equal(waitingForShiftLock, true, 'sale creation must be waiting on the locked cash shift row');
+  await closer.query("UPDATE cierre_caja SET estado='CERRADA',fecha_cierre=NOW() WHERE id_cierre=$1", [shiftId]);
+  await closer.query('COMMIT');
+  closer.release();
+  await assert.rejects(raceCreate, (error) => error.code === 'CASH_NOT_OPEN');
+  assert.equal((await pool.query('SELECT estado FROM cierre_caja WHERE id_cierre=$1', [shiftId])).rows[0].estado, 'CERRADA');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta WHERE id_usuario=$1', [userId])).rows[0].count, salesBeforeRace);
+
+  // Rollback after the sale insert must leave neither a sale nor an idempotency row.
+  rollbackCash = (await pool.query('INSERT INTO caja(codigo,descripcion) VALUES ($1,$2) RETURNING id_caja', [`R-${suffix}`, 'Rollback fixture'])).rows[0].id_caja;
+  rollbackShift = (await pool.query('INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial) VALUES ($1,$2,0) RETURNING id_cierre', [rollbackCash, userId])).rows[0].id_cierre;
+  const rollbackKey = randomUUID();
+  const rollbackInput = { userId, cashRegisterId: rollbackCash, idempotencyKey: rollbackKey, fingerprint };
+  originalConnect = pool.connect.bind(pool);
+  pool.connect = async (...args) => {
+    const client = await originalConnect(...args);
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, ...queryArgs) => {
+      if (String(sql).includes('INSERT INTO public.venta_idempotencia')) {
+        const error = new Error('isolated PostgreSQL failure injection');
+        error.code = 'TEST_FAILURE_INJECTION';
+        throw error;
+      }
+      return originalQuery(sql, ...queryArgs);
+    };
+    return client;
+  };
+  await assert.rejects(repository.createOrReuse(rollbackInput, actor), (error) => error.code === 'TEST_FAILURE_INJECTION');
+  pool.connect = originalConnect;
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta WHERE id_usuario=$1 AND id_caja=$2', [userId, rollbackCash])).rows[0].count, 0);
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM venta_idempotencia WHERE id_usuario=$1 AND clave=$2', [userId, rollbackKey])).rows[0].count, 0);
+  await pool.query('DELETE FROM cierre_caja WHERE id_cierre=$1', [rollbackShift]);
+  await pool.query('DELETE FROM caja WHERE id_caja=$1', [rollbackCash]);
+  console.log(`PostgreSQL ${Math.floor(version / 10000)} sale idempotency: migration, replay, payload conflict, user-scoped key, active-draft reuse, concurrent same-key creation, shift-close locking and rollback verified.`);
+} finally {
+  if (originalConnect) pool.connect = originalConnect;
+  const userIds = [userId, secondUserId].filter(Boolean);
+  const cashIds = [rollbackCash, concurrentCash, secondCash, cashId].filter(Boolean);
+  const cleanup = await pool.connect();
+  try {
+    await cleanup.query('BEGIN');
+    if (rollbackShift) await cleanup.query('DELETE FROM cierre_caja WHERE id_cierre=$1', [rollbackShift]);
+    if (userIds.length) {
+      await cleanup.query('DELETE FROM cierre_caja WHERE id_usuario = ANY($1::int[])', [userIds]);
+      await cleanup.query('DELETE FROM comprobante WHERE id_venta IN (SELECT id_venta FROM venta WHERE id_usuario = ANY($1::int[]))', [userIds]);
+      await cleanup.query('DELETE FROM venta WHERE id_usuario = ANY($1::int[])', [userIds]);
+      await cleanup.query('DELETE FROM auditoria WHERE id_usuario = ANY($1::int[])', [userIds]);
+      await cleanup.query('DELETE FROM usuario WHERE id_usuario = ANY($1::int[])', [userIds]);
+    }
+    if (cashIds.length) await cleanup.query('DELETE FROM caja WHERE id_caja = ANY($1::int[])', [cashIds]);
+    if (roleId) await cleanup.query('DELETE FROM rol WHERE id_rol=$1', [roleId]);
+    await cleanup.query('COMMIT');
+  } catch (error) {
+    await cleanup.query('ROLLBACK');
+    throw error;
+  } finally {
+    cleanup.release();
+  }
+  await closePool();
 }

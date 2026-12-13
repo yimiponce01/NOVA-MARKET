@@ -1,78 +1,22 @@
-# Diagramas
+# Diagramas S26
 
-## Dependencias
+Los diagramas describen la creación de ventas que existe en el código de NOVA MARKET. No representan el caso de incidencias como una funcionalidad implementada.
 
-```mermaid
-flowchart LR
-  POS[POS React] -->|POST /ventas + Idempotency-Key| ROUTE[Ruta Express]
-  ROUTE --> AUTH[Autenticación y rol CAJERO]
-  ROUTE --> VALID[Validación de cuerpo y clave]
-  ROUTE --> APP[Servicio de aplicación]
-  APP --> PORT[ISaleRepository]
-  PORT -.implementa.-> REPO[SaleRepository]
-  REPO --> TX[Transacción PostgreSQL]
-  TX --> DB[(venta + venta_idempotencia + auditoria)]
-  APP --> PORT
-  ROUTE --> ERROR[Error handler JSON existente]
-```
+## Componentes y dependencias
 
-El caso de uso separado se limita al inicio de venta. Las otras operaciones de ventas mantienen los servicios y rutas existentes.
+[Abrir diagrama de componentes](componentes_s26.mmd).
 
-## Secuencia normal y reintento equivalente
+- `sales.routes.js` es el adaptador HTTP: aplica Supabase Auth y autorización CAJERO y traduce el encabezado/cuerpo al servicio de aplicación.
+- `composition.js` construye `SaleRepository` e inyecta la implementación del puerto `ISaleRepository` en `sale-creation.service.js`.
+- El servicio de aplicación valida la clave UUID y genera la huella SHA-256; no conoce SQL.
+- `SaleRepository` implementa el puerto y mantiene transacción, bloqueo de turno, reutilización del borrador, asociación de clave y auditoría.
+- `sales.service.getSale` conserva el DTO existente y consulta venta, artículos, pagos y comprobante. Esta parte del servicio anterior todavía consulta PostgreSQL directamente; el diagrama no pretende que el módulo completo ya esté detrás del puerto.
+- La flecha discontinua de `SaleRepository` hacia `ISaleRepository` significa implementación del puerto definido por la aplicación. La composición elige el adaptador.
 
-```mermaid
-sequenceDiagram
-  actor Cajero
-  participant API as Ruta/validador
-  participant App as Servicio de aplicación
-  participant Repo as SaleRepository
-  participant DB as PostgreSQL
-  Cajero->>API: POST /ventas, JWT, Idempotency-Key, cashRegisterId
-  API->>API: Autenticar, autorizar CAJERO y validar entrada
-  API->>App: createSale(command, actor, key)
-  App->>Repo: createDraft(command, actor, key, fingerprint)
-  Repo->>DB: BEGIN
-  Repo->>DB: Buscar clave existente
-  Repo->>DB: Comprobar turno abierto
-  Repo->>DB: Insertar clave, venta y auditoría; asociar venta
-  Repo->>DB: COMMIT
-  Repo-->>App: saleId, replayed=false
-  App->>Repo: getSale(saleId, userId)
-  Repo-->>App: DTO persistido
-  App-->>API: DTO y replayed=false
-  API-->>Cajero: 201 + DTO
-  Cajero->>API: Reintento equivalente con la misma clave
-  API->>App: createSale(command, actor, key)
-  App->>Repo: createDraft(...)
-  Repo->>DB: Conflicto de clave; leer huella y saleId existentes
-  Repo-->>API: DTO de esa venta, replayed=true
-  API-->>Cajero: 201 + Idempotency-Replayed: true
-```
+## Secuencia
 
-## Secuencia de fallo y conflicto
+[Abrir diagrama de secuencia](secuencias_s26.mmd).
 
-```mermaid
-sequenceDiagram
-  actor Cajero
-  participant API as Ruta/validador
-  participant App as Servicio de aplicación
-  participant Repo as SaleRepository
-  participant DB as PostgreSQL
-  participant Error as Error handler
-  Cajero->>API: POST /ventas
-  API->>App: Entrada válida, actor autorizado y clave
-  App->>Repo: createDraft(...)
-  Repo->>DB: BEGIN; leer clave y validar turno
-  Repo->>DB: Insertar clave y venta; falla auditoría
-  Repo->>DB: ROLLBACK
-  Repo-->>App: Error técnico
-  App-->>Error: Error propagado al middleware
-  Error-->>Cajero: 500 INTERNAL_ERROR genérico
-  Note over DB: No se confirma ni clave, ni venta, ni auditoría
-  Cajero->>API: Reintento con clave guardada, pero otro cashRegisterId
-  API->>App: Solicitud validada
-  App->>Repo: createDraft(..., nueva huella)
-  Repo->>DB: Encuentra clave ya confirmada con otra huella
-  Repo-->>Error: AppError 409 IDEMPOTENCY_KEY_REUSED
-  Error-->>Cajero: 409 con mensaje público sin SQL
-```
+El flujo muestra autenticación, clave/huella, transacción, replay, conflicto por contenido, borrador existente, auditoría, persistencia y respuesta. La concurrencia de creación con la misma clave se serializa con el turno; los errores de PostgreSQL provocan rollback y se exponen con respuesta HTTP genérica. El bloqueo `FOR UPDATE` compartido con el cierre de caja impide que una creación comprometida cruce un cierre completado.
+
+Los diagramas son modelos de diseño contrastados con `sales.routes.js`, `composition.js`, el servicio de creación y el repositorio. No son capturas ni resultados de ejecución por sí solos; las pruebas reales están enlazadas en [trazabilidad](TRAZABILIDAD.md) y [resultados](evidencias/RESULTADOS-VALIDACION.md).

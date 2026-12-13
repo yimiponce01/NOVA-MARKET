@@ -1,52 +1,57 @@
-# Contrato: iniciar una venta
+# Contrato de creación idempotente de venta
 
-## Operación
+## Endpoint implementado
 
-`POST /api/ventas`
-
-Requiere JWT válido y rol `CAJERO`. La caja solicitada debe tener un turno `ABIERTA` del mismo cajero. La aplicación valida el cuerpo y el encabezado antes de invocar el servicio.
+`POST /api/ventas` — requiere sesión Supabase Auth vinculada a un perfil NOVA MARKET activo con rol `CAJERO`.
 
 ### Solicitud
 
+Encabezado obligatorio:
+
 ```http
-Authorization: Bearer <JWT>
+Authorization: Bearer <access_token>
+Idempotency-Key: <UUID>
 Content-Type: application/json
-Idempotency-Key: <8-128 caracteres A-Z, a-z, 0-9, punto, guion, guion bajo o dos puntos>
 ```
+
+Cuerpo:
 
 ```json
-{ "cashRegisterId": 1 }
+{"cashRegisterId": 1}
 ```
 
-La huella de la operación se calcula sobre el identificador de caja validado. Si la entrada del caso de uso crece, cada campo que afecte su resultado debe añadirse a esa huella.
+`cashRegisterId` debe ser un entero positivo. La identidad del cajero procede exclusivamente del middleware autenticado; el cliente no envía un identificador de usuario.
 
-### Éxito
+### Respuestas
 
-HTTP `201`, con el sobre JSON común de la API. `data` es el DTO de venta ya persistido: `id`, `status`, `date`, `cashRegisterId`, `cashRegister`, `cashier`, `total`, `taxable`, `tax`, `paid`, `pending`, `items` y `payments`. La respuesta conserva el mismo DTO de venta que consumía el POS.
+- **201** primera resolución de esta clave y huella. `data` contiene el DTO de venta existente.
+- **200** replay idéntico. `data` conserva el mismo identificador y representa el estado actual de esa misma venta, incluidos artículos, pagos y comprobante; no crea otra venta.
+- **422 `VALIDATION_ERROR`** cuerpo inválido según el validador Zod actual.
+- **400 `IDEMPOTENCY_KEY_REQUIRED`** encabezado ausente o valor que no sea UUID.
+- **401** falta autenticación o token Supabase inválido/expirado.
+- **403** identidad no vinculada, cuenta inactiva o rol no autorizado.
+- **409 `IDEMPOTENCY_KEY_REUSED`** la misma identidad y clave se presentan con otro `cashRegisterId`.
+- **409 `CASH_NOT_OPEN`** no hay turno abierto del cajero para esa caja.
+- **500 `INTERNAL_ERROR`** fallo inesperado de persistencia; no devuelve SQL ni detalles internos.
 
-Una repetición equivalente del mismo usuario y clave devuelve el mismo `id` y estado actual de la venta, no crea otra venta ni otra auditoría. Incluye `Idempotency-Replayed: true`; la primera respuesta no incluye ese encabezado. La repetición mantiene el estado HTTP `201` para no cambiar el contrato existente.
+Formato común de éxito:
 
-### Errores esperados
+```json
+{"success":true,"data":{"id":123,"status":"EN_PROCESO","cashRegisterId":1,"items":[],"payments":[],"receipt":null},"message":"Venta iniciada."}
+```
 
-| HTTP | `code` | Condición |
-|---:|---|---|
-| 400 | `IDEMPOTENCY_KEY_REQUIRED` | Falta `Idempotency-Key`. |
-| 401 | `AUTH_REQUIRED` / `INVALID_TOKEN` | Falta o no es válido el JWT. |
-| 403 | `FORBIDDEN` | El rol no es `CAJERO`. |
-| 409 | `CASH_NOT_OPEN` | No hay turno abierto de esa caja para el cajero. |
-| 409 | `IDEMPOTENCY_KEY_REUSED` | La clave ya existe para el usuario, con otra entrada. |
-| 422 | `VALIDATION_ERROR` | El cuerpo no cumple el esquema de entrada. |
-| 422 | `IDEMPOTENCY_KEY_INVALID` | La clave no cumple longitud o caracteres permitidos. |
-| 500 | `INTERNAL_ERROR` | Error de persistencia u otro error inesperado. Respuesta genérica sin detalle técnico. |
+El DTO contiene otros campos calculados (cajero, caja, importes, IGV y saldo) según `sales.service.getSale`.
 
-Otros fallos de autenticación y enrutamiento siguen el formato de errores ya usado por la API.
+## Regla de idempotencia
 
-## Límites y garantías
+La huella SHA-256 se calcula sobre JSON normalizado con el campo `cashRegisterId`. El registro tiene clave primaria `(id_usuario, clave)` y referencia a `venta.id_venta`. La huella distinta produce conflicto antes de crear otra venta. La misma clave de otro usuario es un espacio de claves separado.
 
-- La precondición es una sesión de caja abierta; la venta nueva queda en `EN_PROCESO`, con totales iniciales cero.
-- Clave y huella se guardan en `venta_idempotencia`, identificadas por usuario y clave. La venta, actualización de la relación idempotente y auditoría se confirman en una sola transacción PostgreSQL.
-- Un fallo antes del `COMMIT` revierte todos esos registros; no se responde éxito antes del `COMMIT`.
-- La garantía cubre el inicio de la venta, no las llamadas posteriores de artículos, pagos, confirmación ni comprobantes.
-- Reutilizar la misma clave no equivale a idempotencia si cambia el usuario o si la operación solicitada difiere; un cuerpo distinto bajo la misma clave se rechaza.
-- Los logs pueden contener errores internos; su acceso y retención deben protegerse. No se devuelven SQL, stack traces ni configuración sensible al cliente.
-- Yape, Plin, tarjetas, SUNAT y RENIEC no se activan ni simulan en este caso de uso.
+La búsqueda de clave ocurre antes de exigir que el turno siga abierto, por lo que un replay recupera el mismo recurso aunque el turno se haya cerrado. El DTO refleja el estado actual de esa venta (no una instantánea inmutable del primer HTTP 201). Si no hay clave previa, el servicio bloquea el turno abierto `FOR UPDATE`; dentro de la misma transacción reconsulta la clave, localiza el borrador activo o crea venta y auditoría, y persiste la asociación de clave. Restricción única, transacción y resolución posterior al conflicto cubren las carreras concurrentes.
+
+Una clave nueva no crea otro borrador cuando ya existe uno `EN_PROCESO` para el mismo usuario y caja: se asocia al borrador activo según la política preexistente. Cambiar de caja usa otro contenido; usar la misma clave con ese contenido produce 409. Una venta pagada/anulada deja de ser borrador activo, pero el replay de su clave original sigue apuntando a la respuesta original.
+
+## Persistencia y errores
+
+`005_sale_creation_idempotency.sql` crea `public.venta_idempotencia`, con clave primaria compuesta, FK a usuario y venta, `huella` de 64 caracteres e índice por venta. En fallo antes del commit, PostgreSQL revierte tanto la venta/auditoría como el registro de idempotencia. La tabla aplica RLS y no define políticas de acceso a clientes; sus permisos se revocan para `PUBLIC` y roles Supabase API existentes. El backend conecta mediante el rol propietario/migrador.
+
+El contrato describe únicamente las conductas presentes en el código. No promete procesamiento asíncrono, entrega exactamente una vez fuera de PostgreSQL ni una pasarela de pagos.

@@ -1,0 +1,24 @@
+flowchart LR
+  POS[POS React] -->|HTTP venta/pago| API[Ruta sales.routes]
+  POS -->|HTTP inventario| INVAPI[Ruta inventory.routes]
+  API -->|Idempotency-Key| CREATE[Servicio sale-creation]
+  CREATE -->|puerto inyectado| SALEPORT[ISaleRepository]
+  SALEPORT -. implementado por .-> SALEREPO[SaleRepository PostgreSQL]
+  API --> SALE[Servicio sales.service]
+  SALE --> PRICE[Reglas sale-pricing]
+  SALE -->|transacción / FOR UPDATE| DB[(PostgreSQL)]
+  SALE -->|deduce stock| STOCKFN[deductStockForSale]
+  STOCKFN --> MOVE
+  STOCKFN --> ALERT[Servicio stock-alert]
+  STOCKFN --> DB
+  INVAPI -->|validación Zod| INV[Servicio inventory.service]
+  INV --> MOVE[Reglas inventory-movement]
+  INV -->|transacción / FOR UPDATE| DB
+  ALERT --> ALERTFN[classifyStockAlert]
+  ALERT --> DB
+  SALE --> AUDIT[Servicio/repositorio de auditoría]
+  INV --> AUDIT
+  AUDIT --> DB
+
+  classDef domain fill:#e8f4ea,stroke:#31834b;
+  class PRICE,MOVE,ALERTFN domain;

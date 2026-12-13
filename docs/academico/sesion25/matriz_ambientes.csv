@@ -1,0 +1,9 @@
+aspecto,development,test,production,justificacion
+NODE_ENV,development,test,production,"Los tres valores están admitidos por app-config"
+Supabase Auth,URL local o de desarrollo,URL de test/local,HTTPS requerido,"Mantiene autenticación Supabase existente"
+PostgreSQL,Base configurada localmente,pg-mem en pruebas HTTP o BD de pruebas aislada,Base PostgreSQL configurada,No se ejecutan seeds productivos
+FEATURE_REPORT_EXPORT,false por defecto; opt-in,false por defecto; opt-in,true solo si se autoriza,"Backend controla endpoint, UI controla visibilidad"
+PAYMENT_DRIVER,local-cash o disabled,local-cash o disabled,local-cash o disabled,"local-cash solo registra efectivo local; disabled rechaza; sin pasarela externa"
+DATABASE_SSL,false por defecto; override,false por defecto; override,configurable por entorno,"No hay una política que desactive controles globales"
+CORS_ORIGINS,localhost:5173 por defecto,origen de test controlado,orígenes autorizados,"Lista de orígenes validada por configuración estricta"
+Resumen de inicio,solo indicadores no secretos,solo indicadores no secretos,solo indicadores no secretos,"No imprimir URLs/contraseñas/claves"

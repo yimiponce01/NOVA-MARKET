@@ -1,17 +1,18 @@
-# Matriz de trazabilidad - Sesión 26
+# Matriz de trazabilidad S26
 
-| Requisito | Componente | Prueba o evidencia |
-|---|---|---|
-| Separar entrada, aplicación y persistencia | `sales.routes.js`, `sale-creation.service.js`, `ISaleRepository.js`, `sale.repository.js`, `composition.js` | Integración de `POST /api/ventas`; código y [diagrama de dependencias](DIAGRAMAS.md#dependencias). |
-| Validar solicitud en backend | Zod de la ruta y `validateIdempotencyKey` | Integración: cuerpo inválido devuelve `422 VALIDATION_ERROR`; clave ausente y formato inválido devuelven 400/422. |
-| Autorización existente por rol | `authenticate` y `authorize('CAJERO')` | Integración: llamada con rol de almacén devuelve `403 FORBIDDEN`. |
-| Resultado solo tras persistencia | `SaleRepository.createDraft` transaccional | Integración: respuesta 201, DTO con ID persistido; migración y secuencia normal documentadas. |
-| Evitar duplicado por repetición equivalente | `venta_idempotencia`, índice único por usuario y clave | `pg-mem`: repetición secuencial. PostgreSQL real: dos POST concurrentes devuelven el mismo ID, con una fila de venta y una de idempotencia (`backend/tests/postgres/validate-sale-idempotency.mjs`). |
-| Rechazar clave usada con otra operación | Huella SHA-256 de `cashRegisterId` y conflicto de aplicación | `pg-mem` y PostgreSQL real: misma clave con otra caja devuelve `409 IDEMPOTENCY_KEY_REUSED`; los conteos no aumentan. |
-| Rollback y error público sin detalle técnico | Transacción y `errorHandler` común | Integración aislada: persistencia simulada devuelve 500 genérico, se conserva error solo en logger. |
-| Configuración obligatoria validada antes del arranque | `assertRuntimeEnv()` y `server.js` | `backend/tests/producto.s29.test.js`: TC-07 comprueba configuración inválida al iniciar. |
-| Secretos fuera de código y control de versiones | `.gitignore`, `.env.example`, validación de entorno | Inspección de configuración: `.env`/`.env.*` ignorados y excepción solo para `.env.example`; ejemplos sin valores secretos. |
-| Mantener integraciones externas veraces | Caso de uso sin llamadas a proveedores | El flujo no configura ni afirma aceptación externa; el resto de pagos/comprobantes conserva su estado existente. |
-| Documentar contrato, secuencias y decisión | `CONTRATO-VENTA.md`, `DIAGRAMAS.md`, `ADR-026-VENTA-IDEMPOTENCIA.md` | Documentos enlazados desde este README y matriz. |
+Esta matriz adapta requisitos docentes de registro/seguimiento de incidencias al dominio autorizado de ventas. No representa una implementación literal de incidencias.
 
-La ejecución real y su limpieza de fixtures están descritas en el [README de Sesión 26](README.md#evidencia-postgresql-real). La prueba concurrente real no es una prueba de carga.
+| Requisito docente | Adaptación NOVA MARKET | Componente | Contrato/regla | Prueba | Evidencia |
+|---|---|---|---|---|---|
+| RF-01 Registro | Registrar o recuperar un borrador de venta | POS, `POST /api/ventas`, `sale-creation.service.js`, `SaleRepository` | `CONTRATO-VENTA.md`; caja abierta y borrador activo | `integration.test.js`: primera creación y política de borrador; `validate-sale-idempotency.mjs`: PostgreSQL | `evidencias/RESULTADOS-VALIDACION.md` |
+| RF-02 Seguimiento | Devolver identificador y estado de la venta | `sales.service.getSale` | DTO `data.id`, `data.status`, artículos, pagos y recibo | prueba de recuperación POS y pruebas de venta | resultado JSON verificado por aserciones automatizadas |
+| RNF-02 Idempotencia | Evitar ventas duplicadas tras retry | Servicio de aplicación, puerto, repositorio y migración 005 | `Idempotency-Key`, huella y clave primaria `(id_usuario, clave)` | replay, conflicto, usuario/caja, concurrencia y rollback PostgreSQL | salida real del harness PG16 |
+| RNF-SEG Seguridad | No devolver SQL/infraestructura al cliente | `authenticate`, autorización CAJERO, `errorHandler` y errores de aplicación | identidad Supabase; errores 4xx controlados y 500 genérico | integración: rol/autenticación; PG: fallo de persistencia rollback | pruebas ejecutadas y código HTTP comprobado |
+| RNF-CONF Configuración | Validar perfiles y configuración existente | `config/env.js` de S25 y `.env.example` vigente | mantener reglas centralizadas; no reintroducir `JWT_SECRET` | pruebas de configuración existentes dentro de la suite backend | suite backend; no se agregan variables ficticias |
+
+## Distinción de evidencia
+
+- `backend/tests/integration.test.js`: API/controladores sobre `pg-mem`; no acredita concurrencia real.
+- `backend/tests/postgres/validate-sale-idempotency.mjs`: repositorio y migración en PostgreSQL aislado por loopback; prueba unicidad/concurrencia, bloqueo de caja, conflicto y rollback.
+- `frontend/src/test/posRecovery.test.jsx`: prueba de componente/jsdom; simula pérdida de respuesta del servidor y verifica reuso de la clave tras montar de nuevo. No es E2E de navegador real.
+- Revisión por pares: pendiente; no hay veredicto humano registrado.

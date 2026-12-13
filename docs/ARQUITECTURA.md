@@ -35,9 +35,10 @@ Los errores incluyen `success: false`, `message`, `code` y, para validación, `d
 
 ## Seguridad
 
-- Contraseñas: bcrypt, costo 12.
-- Sesión: JWT con expiración y secreto externo.
-- Roles validados en frontend para navegación y nuevamente en backend para seguridad.
-- Helmet, CORS configurable, límite de JSON y rate limit de login.
-- SQL parametrizado.
-- Auditoría de operaciones críticas.
+- Identidad y contraseñas: Supabase Auth. El frontend inicia sesión con signInWithPassword y envía el access token como Authorization: Bearer.
+- El backend valida el token con Supabase Auth (/auth/v1/user) y resuelve la identidad mediante public.usuario.auth_user_id; rol y estado proceden de public.usuario y public.rol.
+- Los roles se comprueban en backend; la navegación del frontend no sustituye la autorización del servidor.
+- Helmet, CORS configurable, límite de JSON y rate limit en /api/auth.
+- SQL parametrizado y auditoría de operaciones críticas.
+
+La trazabilidad del flujo POS y su validación E2E local están en [Sesión 30](s30/README.md). No se probó este flujo contra producción.
