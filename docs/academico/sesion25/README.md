@@ -34,6 +34,15 @@ pnpm test -- src/test/reportExport.test.jsx
 
 Los resultados de esta revisión deben registrarse en `evidencia_pruebas.csv` después de ejecutar los comandos. Las pruebas de integración del backend usan `pg-mem`; no son una prueba de integración contra PostgreSQL externo.
 
+La integración PostgreSQL aislada del proyecto se ejecuta desde PowerShell con:
+
+```powershell
+Set-Location backend/tests/postgres
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
+```
+
+El harness verifica identidad de la base dedicada `nova_market_test` en `127.0.0.1:55432`, reportes e historial persistidos y catálogo. Sus fixtures se revierten o limpian de forma controlada. No prueba autenticación Supabase ni el endpoint HTTP de exportación CSV; este último se cubre con integración HTTP en `pg-mem`.
+
 ## Artefactos
 
 - `ADR-025.md`: decisión y alternativas.
