@@ -1,0 +1,4 @@
+-- Ejecutar solo para lectura contra la instancia Supabase local de la validación E2E.
+SELECT v.id_venta, v.estado, v.total, u.correo, c.codigo AS caja, d.cantidad, d.precio_unitario, d.subtotal, p.monto AS pago, p.metodo_pago, p.estado AS estado_pago, (p.idempotency_key IS NOT NULL) AS idempotency_key_present, co.tipo, co.serie, co.numero, co.monto_total, i.stock_actual, (SELECT count(*) FROM movimiento_inventario m WHERE m.referencia='VENTA-'||v.id_venta AND m.tipo_movimiento='SALIDA_VENTA' AND m.id_producto=d.id_producto AND m.cantidad=d.cantidad) AS movimientos FROM venta v JOIN usuario u USING(id_usuario) JOIN caja c USING(id_caja) JOIN detalle_venta d USING(id_venta) JOIN pago p USING(id_venta) JOIN comprobante co USING(id_venta) JOIN inventario i USING(id_producto) WHERE v.id_venta=3;
+SELECT count(*) AS pagos FROM pago WHERE id_venta=3;
+SELECT count(*) AS comprobantes FROM comprobante WHERE id_venta=3;

@@ -8,8 +8,40 @@ import {
   calculatePaidAndPending,
   calculateTaxBreakdown,
   formatReceiptCorrelative,
-  validateCashPayment,
+  getCashPaymentValidationError,
 } from '../domain/sale-pricing.js';
+import { calculateNextStock, InventoryRuleError } from '../domain/inventory-movement.js';
+
+async function deductStockForSale(db, saleId, details, actor) {
+  for (const detail of details) {
+    let resultingStock;
+    try {
+      resultingStock = calculateNextStock({
+        currentStock: detail.stock_actual,
+        type: 'SALIDA_VENTA',
+        quantity: detail.cantidad,
+      });
+    } catch (error) {
+      if (error instanceof InventoryRuleError) {
+        throw new AppError(`Stock insuficiente para ${detail.nombre}.`, 409, error.code);
+      }
+      throw error;
+    }
+    await db.query('UPDATE inventario SET stock_actual=$2::int WHERE id_producto=$1', [detail.id_producto, resultingStock]);
+    await syncStockAlert(db, detail.id_producto);
+    await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)
+      VALUES ($1,$2,'SALIDA_VENTA',$3,'Venta confirmada',$4)`, [detail.id_producto, actor.userId, detail.cantidad, `VENTA-${saleId}`]);
+  }
+}
+
+async function allocateReceiptSeriesAndNumber(db, type) {
+  const configKey = type === 'FACTURA' ? 'FACTURA' : 'BOLETA';
+  const settings = await db.query(`SELECT clave,valor FROM configuracion
+    WHERE clave IN ($1,$2) FOR UPDATE`, [`SERIE_${configKey}`, `CORRELATIVO_${configKey}`]);
+  const values = Object.fromEntries(settings.rows.map((row) => [row.clave, row.valor]));
+  const next = Number(values[`CORRELATIVO_${configKey}`] || 0) + 1;
+  return { configKey, next, number: formatReceiptCorrelative(next), series: values[`SERIE_${configKey}`] };
+}
 
 async function assertOwnedDraft(db, saleId, userId, lock = false) {
   const result = await db.query(`SELECT * FROM venta WHERE id_venta=$1 AND id_usuario=$2 ${lock ? 'FOR UPDATE' : ''}`, [saleId, userId]);
@@ -24,6 +56,13 @@ async function calculateSale(db, saleId) {
   return Number(total.rows[0].total);
 }
 
+async function assertNoApprovedPayments(db, saleId) {
+  const payments = await db.query("SELECT 1 FROM pago WHERE id_venta=$1 AND estado='APROBADO' LIMIT 1", [saleId]);
+  if (payments.rowCount) {
+    throw new AppError('No se pueden modificar los articulos de una venta con pagos aprobados.', 409, 'SALE_HAS_PAYMENT');
+  }
+}
+
 export async function getSale(id, userId, db = { query }) {
   const sale = await db.query(`SELECT v.*,c.codigo AS caja,CONCAT(u.nombre,' ',u.apellido) AS cajero
     FROM venta v JOIN caja c ON c.id_caja=v.id_caja JOIN usuario u ON u.id_usuario=v.id_usuario
@@ -34,28 +73,22 @@ export async function getSale(id, userId, db = { query }) {
     FROM detalle_venta d JOIN producto p ON p.id_producto=d.id_producto WHERE d.id_venta=$1 ORDER BY d.id_detalle`, [id]);
   const payments = await db.query(`SELECT id_pago AS id,metodo_pago AS method,monto,monto_recibido AS "receivedAmount",
     estado AS status,referencia AS reference FROM pago WHERE id_venta=$1 ORDER BY id_pago`, [id]);
+  const receipts = await db.query(`SELECT id_comprobante AS id,tipo AS type,serie,numero,fecha_emision AS "issuedAt",estado AS status
+    FROM comprobante WHERE id_venta=$1 ORDER BY id_comprobante LIMIT 1`, [id]);
   const { total, taxable, tax } = calculateTaxBreakdown(sale.rows[0].total);
   const { paid, pending } = calculatePaidAndPending(payments.rows, total);
   return {
     id: sale.rows[0].id_venta, status: sale.rows[0].estado, date: sale.rows[0].fecha_hora,
     cashRegisterId: sale.rows[0].id_caja, cashRegister: sale.rows[0].caja, cashier: sale.rows[0].cajero,
     total, taxable, tax, paid, pending, items: details.rows, payments: payments.rows,
+    receipt: receipts.rows[0] || null,
   };
-}
-
-export async function createSale(input, actor) {
-  return transaction(async (db) => {
-    const shift = await db.query(`SELECT 1 FROM cierre_caja WHERE id_caja=$1 AND id_usuario=$2 AND estado='ABIERTA'`, [input.cashRegisterId, actor.userId]);
-    if (!shift.rowCount) throw new AppError('Debes abrir la caja antes de registrar ventas.', 409, 'CASH_NOT_OPEN');
-    const result = await db.query(`INSERT INTO venta(id_usuario,id_caja) VALUES ($1,$2) RETURNING id_venta`, [actor.userId, input.cashRegisterId]);
-    await audit(db, { ...actor, action: 'VENTA_INICIADA', description: `Venta ${result.rows[0].id_venta} iniciada` });
-    return getSale(result.rows[0].id_venta, actor.userId, db);
-  });
 }
 
 export async function setSaleItem(saleId, input, actor) {
   return transaction(async (db) => {
     await assertOwnedDraft(db, saleId, actor.userId, true);
+    await assertNoApprovedPayments(db, saleId);
     const product = await db.query(`SELECT p.id_producto,p.precio_venta,p.estado,i.stock_actual
       FROM producto p JOIN inventario i ON i.id_producto=p.id_producto WHERE p.id_producto=$1 FOR UPDATE`, [input.productId]);
     if (!product.rowCount || product.rows[0].estado !== 'ACTIVO') throw new AppError('Producto no disponible.', 404, 'PRODUCT_NOT_AVAILABLE');
@@ -74,6 +107,7 @@ export async function setSaleItem(saleId, input, actor) {
 export async function removeSaleItem(saleId, detailId, actor) {
   return transaction(async (db) => {
     await assertOwnedDraft(db, saleId, actor.userId, true);
+    await assertNoApprovedPayments(db, saleId);
     const result = await db.query('DELETE FROM detalle_venta WHERE id_detalle=$1 AND id_venta=$2', [detailId, saleId]);
     if (!result.rowCount) throw new AppError('Detalle no encontrado.', 404, 'SALE_ITEM_NOT_FOUND');
     await calculateSale(db, saleId);
@@ -81,47 +115,88 @@ export async function removeSaleItem(saleId, detailId, actor) {
   });
 }
 
-export async function addPayment(saleId, input, actor) {
-  return transaction(async (db) => {
-    await assertOwnedDraft(db, saleId, actor.userId, true);
-    if (input.method !== 'EFECTIVO') {
-      throw new AppError('La integración financiera no está configurada.', 503, 'INTEGRATION_NOT_CONFIGURED');
-    }
-    const sale = await getSale(saleId, actor.userId, db);
-    if (sale.total <= 0) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
-    validateCashPayment({
-      method: input.method,
-      amount: input.amount,
-      pending: sale.pending,
-      receivedAmount: input.receivedAmount,
-    });
-    const result = await db.query(`INSERT INTO pago(id_venta,monto,monto_recibido,metodo_pago,estado,referencia)
-      VALUES ($1,$2,$3,$4,'APROBADO',$5)
-      RETURNING id_pago AS id,metodo_pago AS method,monto,monto_recibido AS "receivedAmount",estado AS status,referencia AS reference`,
-    [saleId, input.amount, input.receivedAmount || null, input.method, input.reference || null]);
-    return {
-      ...result.rows[0],
-      change: calculateCashChange(input.method, input.receivedAmount, input.amount),
-    };
-  });
-}
+export async function addPayment(saleId, input, actor, { paymentProcessor } = {}) {
+  const key = input.idempotencyKey;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(key || ''))) {
+    throw new AppError('Se requiere una clave UUID valida para registrar el pago.', 400, 'IDEMPOTENCY_KEY_REQUIRED');
+  }
+  if (!paymentProcessor || typeof paymentProcessor.process !== 'function') {
+    throw new AppError('El procesador de pagos no está configurado.', 503, 'PAYMENT_PROCESSOR_NOT_CONFIGURED');
+  }
 
-async function deductStockForSale(db, saleId, details, actor) {
-  for (const detail of details) {
-    if (Number(detail.stock_actual) < Number(detail.cantidad)) {
-      throw new AppError(`Stock insuficiente para ${detail.nombre}.`, 409, 'INSUFFICIENT_STOCK');
+  const existingPayment = (row) => ({
+    id: row.id,
+    method: row.method,
+    monto: row.amount,
+    receivedAmount: row.receivedAmount,
+    status: row.status,
+    reference: row.reference,
+    change: row.method === 'EFECTIVO'
+      ? calculateCashChange(row.method, row.receivedAmount, row.amount)
+      : 0,
+  });
+  const resolveExisting = (row) => {
+    const sameRequest = Number(row.sale_id) === Number(saleId)
+      && row.method === input.method
+      && Number(row.amount) === Number(input.amount)
+      && (row.receivedAmount == null ? input.receivedAmount == null : Number(row.receivedAmount) === Number(input.receivedAmount))
+      && (row.reference || null) === (input.reference || null);
+    if (!sameRequest) throw new AppError('La clave de idempotencia ya fue usada para otra solicitud.', 409, 'IDEMPOTENCY_KEY_REUSED');
+    return existingPayment(row);
+  };
+  const findByKey = (db) => db.query(`SELECT id_pago AS id,id_venta AS sale_id,metodo_pago AS method,monto AS amount,
+    monto_recibido AS "receivedAmount",estado AS status,referencia AS reference
+    FROM pago WHERE idempotency_key=$1`, [key]);
+
+  try {
+    return await transaction(async (db) => {
+      const locked = await db.query('SELECT * FROM venta WHERE id_venta=$1 AND id_usuario=$2 FOR UPDATE', [saleId, actor.userId]);
+      if (!locked.rowCount) throw new AppError('Venta no encontrada.', 404, 'SALE_NOT_FOUND');
+
+      const prior = await findByKey(db);
+      if (prior.rowCount) return resolveExisting(prior.rows[0]);
+      if (locked.rows[0].estado !== 'EN_PROCESO') {
+        throw new AppError('La venta ya no puede modificarse.', 409, 'SALE_NOT_EDITABLE');
+      }
+      const sale = await getSale(saleId, actor.userId, db);
+      if (sale.total <= 0) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
+      const validationError = getCashPaymentValidationError({
+        method: input.method,
+        amount: input.amount,
+        pending: sale.pending,
+        receivedAmount: input.receivedAmount,
+      });
+      if (validationError) throw new AppError(validationError.message, validationError.status, validationError.code);
+      // The injected implementation is a local, side-effect-free policy. External
+      // provider calls must not be added inside this transaction without a separate
+      // distributed idempotency/settlement design.
+      const processorResult = await paymentProcessor.process({ ...input, saleId, actor });
+      if (processorResult?.approved !== true) {
+        throw new AppError('El procesador no aprobó el pago.', 402, 'PAYMENT_DECLINED');
+      }
+      const result = await db.query(`INSERT INTO pago(id_venta,monto,monto_recibido,metodo_pago,estado,referencia,idempotency_key)
+        VALUES ($1,$2,$3,$4,'APROBADO',$5,$6)
+        RETURNING id_pago AS id,id_venta AS sale_id,metodo_pago AS method,monto AS amount,
+          monto_recibido AS "receivedAmount",estado AS status,referencia AS reference`,
+      [saleId, input.amount, input.receivedAmount || null, input.method, processorResult.reference || input.reference || null, key]);
+      return existingPayment(result.rows[0]);
+    });
+  } catch (error) {
+    // Resolve the unlikely race where the same key is submitted concurrently for different sales.
+    if (error?.code === '23505') {
+      const prior = await findByKey({ query });
+      if (prior.rowCount) return resolveExisting(prior.rows[0]);
     }
-    const resultingStock = Number(detail.stock_actual) - Number(detail.cantidad);
-    await db.query('UPDATE inventario SET stock_actual=$2::int WHERE id_producto=$1', [detail.id_producto, resultingStock]);
-    await syncStockAlert(db, detail.id_producto);
-    await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)
-      VALUES ($1,$2,'SALIDA_VENTA',$3,'Venta confirmada',$4)`, [detail.id_producto, actor.userId, detail.cantidad, `VENTA-${saleId}`]);
+    throw error;
   }
 }
 
 export async function confirmSale(saleId, actor) {
   return transaction(async (db) => {
-    await assertOwnedDraft(db, saleId, actor.userId, true);
+    const locked = await db.query('SELECT estado FROM venta WHERE id_venta=$1 AND id_usuario=$2 FOR UPDATE', [saleId, actor.userId]);
+    if (!locked.rowCount) throw new AppError('Venta no encontrada.', 404, 'SALE_NOT_FOUND');
+    if (locked.rows[0].estado === 'PAGADA') return getSale(saleId, actor.userId, db);
+    if (locked.rows[0].estado !== 'EN_PROCESO') throw new AppError('La venta ya no puede confirmarse.', 409, 'SALE_NOT_EDITABLE');
     const details = await db.query(`SELECT d.*,p.nombre,i.stock_actual FROM detalle_venta d
       JOIN producto p ON p.id_producto=d.id_producto JOIN inventario i ON i.id_producto=d.id_producto
       WHERE d.id_venta=$1 ORDER BY d.id_producto FOR UPDATE`, [saleId]);
@@ -138,6 +213,10 @@ export async function confirmSale(saleId, actor) {
 export async function cancelSale(saleId, actor) {
   return transaction(async (db) => {
     await assertOwnedDraft(db, saleId, actor.userId, true);
+    const approvedPayment = await db.query("SELECT 1 FROM pago WHERE id_venta=$1 AND estado='APROBADO' LIMIT 1", [saleId]);
+    if (approvedPayment.rowCount) {
+      throw new AppError('No se puede anular una venta con pagos aprobados.', 409, 'SALE_HAS_PAYMENT');
+    }
     await db.query(`UPDATE venta SET estado='ANULADA' WHERE id_venta=$1`, [saleId]);
     await audit(db, { ...actor, action: 'VENTA_ANULADA', description: `Venta ${saleId} anulada antes de confirmar` });
     return { id: saleId, status: 'ANULADA' };
@@ -159,24 +238,25 @@ async function resolveClient(db, type, client) {
   return result.rows[0].id_cliente;
 }
 
-async function allocateReceiptSeriesAndNumber(db, type) {
-  const configKey = type === 'FACTURA' ? 'FACTURA' : 'BOLETA';
-  const settings = await db.query(`SELECT clave,valor FROM configuracion
-    WHERE clave IN ($1,$2) FOR UPDATE`, [`SERIE_${configKey}`, `CORRELATIVO_${configKey}`]);
-  const values = Object.fromEntries(settings.rows.map((row) => [row.clave, row.valor]));
-  const next = Number(values[`CORRELATIVO_${configKey}`] || 0) + 1;
-  return {
-    configKey,
-    next,
-    number: formatReceiptCorrelative(next),
-    series: values[`SERIE_${configKey}`],
-  };
-}
-
 export async function issueReceipt(input, actor) {
   return transaction(async (db) => {
-    const sale = await db.query('SELECT * FROM venta WHERE id_venta=$1 FOR UPDATE', [input.saleId]);
-    if (!sale.rowCount || sale.rows[0].estado !== 'PAGADA') throw new AppError('Solo una venta pagada puede emitir comprobante.', 409, 'SALE_NOT_PAID');
+    // Limit the lookup to the authenticated profile. Returning the same 404 for
+    // an unknown sale and another cashier's sale avoids disclosing its existence.
+    const sale = await db.query(
+      'SELECT * FROM venta WHERE id_venta=$1 AND id_usuario=$2 FOR UPDATE',
+      [input.saleId, actor.userId],
+    );
+    if (!sale.rowCount) throw new AppError('Venta no encontrada.', 404, 'SALE_NOT_FOUND');
+    if (sale.rows[0].estado !== 'PAGADA') {
+      throw new AppError('Solo una venta pagada puede emitir comprobante.', 409, 'SALE_NOT_PAID');
+    }
+    const existingReceipt = await db.query('SELECT * FROM comprobante WHERE id_venta=$1 ORDER BY id_comprobante LIMIT 1', [input.saleId]);
+    if (existingReceipt.rowCount) {
+      if (existingReceipt.rows[0].tipo !== input.type) {
+        throw new AppError('La venta ya tiene un comprobante emitido.', 409, 'RECEIPT_ALREADY_ISSUED');
+      }
+      return { ...existingReceipt.rows[0], externalStatus: 'INTEGRACION_NO_CONFIGURADA' };
+    }
     const document = input.type === 'FACTURA' ? new Factura(input) : new Boleta(input);
     document.validate();
     const clientId = await resolveClient(db, input.type, input.client);

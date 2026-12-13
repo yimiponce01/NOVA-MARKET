@@ -1,5 +1,7 @@
 # Cambios de correcciones S29
 
+> **Adenda:** el informe siguiente es un corte histórico anterior a la corrección integral. El hallazgo C6 ya fue corregido, el contrato del repositorio se amplió y se incorporaron pruebas PostgreSQL aisladas. No usar sus afirmaciones “sin commit”, “no PostgreSQL real” o “PUT 500” como estado vigente. Ver [evidencia 12](12-cierre-correcciones-postgres.md).
+
 ## Estado y validación final
 
 - Commit base observado: `52327dc`. Los cambios de código y documentos permanecen sin commit.

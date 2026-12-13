@@ -2,7 +2,7 @@ import { query, transaction } from '../config/database.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
 import { syncStockAlert } from './stock-alert.service.js';
-import { calculateNextStock } from '../domain/inventory-movement.js';
+import { calculateNextStock, InventoryRuleError } from '../domain/inventory-movement.js';
 
 export async function listInventory(filters) {
   const params = [`%${filters.q || ''}%`];
@@ -35,12 +35,18 @@ export async function createMovement(input, actor) {
   return transaction(async (db) => {
     const inventory = await db.query('SELECT * FROM inventario WHERE id_producto=$1 FOR UPDATE', [input.productId]);
     if (!inventory.rowCount) throw new AppError('Producto sin inventario.', 404, 'INVENTORY_NOT_FOUND');
-    const next = calculateNextStock({
-      currentStock: inventory.rows[0].stock_actual,
-      type: input.type,
-      adjustment: input.adjustment,
-      quantity: input.quantity,
-    });
+    let next;
+    try {
+      next = calculateNextStock({
+        currentStock: inventory.rows[0].stock_actual,
+        type: input.type,
+        adjustment: input.adjustment,
+        quantity: input.quantity,
+      });
+    } catch (error) {
+      if (error instanceof InventoryRuleError) throw new AppError(error.message, 409, error.code);
+      throw error;
+    }
     await db.query('UPDATE inventario SET stock_actual=$2 WHERE id_producto=$1', [input.productId, next]);
     await syncStockAlert(db, input.productId);
     const movement = await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)

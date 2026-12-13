@@ -65,23 +65,72 @@ export function createCatalogService({ productRepository }) {
 }
 
 export async function updateProduct(id, input, actor) {
-  return transaction(async (db) => {
-    const result = await db.query(`UPDATE producto SET
-      id_categoria=COALESCE($2,id_categoria), codigo_barra=COALESCE($3,codigo_barra),
-      nombre=COALESCE($4,nombre), descripcion=COALESCE($5,descripcion),
-      precio_venta=COALESCE($6,precio_venta), stock_minimo=COALESCE($7,stock_minimo),
-      estado=COALESCE($8,estado)
-      WHERE id_producto=$1 RETURNING id_producto`,
-    [id, input.categoryId, input.code, input.name, input.description, input.price, input.minimumStock, input.active == null ? null : input.active ? 'ACTIVO' : 'INACTIVO']);
-    if (!result.rowCount) throw new AppError('Producto no encontrado.', 404, 'PRODUCT_NOT_FOUND');
-    if (input.minimumStock != null || input.maximumStock != null || input.location != null) {
-      await db.query(`UPDATE inventario SET stock_minimo=COALESCE($2,stock_minimo),
-        stock_maximo=COALESCE($3,stock_maximo),ubicacion=COALESCE($4,ubicacion) WHERE id_producto=$1`,
-      [id, input.minimumStock, input.maximumStock, input.location]);
+  try {
+    return await transaction(async (db) => {
+      const existing = await db.query('SELECT id_producto FROM producto WHERE id_producto=$1', [id]);
+      if (!existing.rowCount) throw new AppError('Producto no encontrado.', 404, 'PRODUCT_NOT_FOUND');
+
+      if (Object.hasOwn(input, 'categoryId')) {
+        const category = await db.query('SELECT id_categoria FROM categoria WHERE id_categoria=$1', [input.categoryId]);
+        if (!category.rowCount) {
+          throw new AppError(
+            'La categoría seleccionada no existe.',
+            422,
+            'VALIDATION_ERROR',
+            { fieldErrors: { categoryId: ['La categoría seleccionada no existe.'] } },
+          );
+        }
+      }
+
+      const productFields = [];
+      const productValues = [id];
+      const setProductField = (column, value) => {
+        productValues.push(value);
+        productFields.push(`${column}=$${productValues.length}`);
+      };
+
+      if (Object.hasOwn(input, 'categoryId')) setProductField('id_categoria', input.categoryId);
+      if (Object.hasOwn(input, 'code')) setProductField('codigo_barra', input.code);
+      if (Object.hasOwn(input, 'name')) setProductField('nombre', input.name);
+      if (Object.hasOwn(input, 'description')) setProductField('descripcion', input.description);
+      if (Object.hasOwn(input, 'price')) setProductField('precio_venta', input.price);
+      if (Object.hasOwn(input, 'minimumStock')) setProductField('stock_minimo', input.minimumStock);
+      if (Object.hasOwn(input, 'active')) setProductField('estado', input.active ? 'ACTIVO' : 'INACTIVO');
+
+      if (productFields.length) {
+        await db.query(`UPDATE producto SET ${productFields.join(', ')} WHERE id_producto=$1`, productValues);
+      }
+
+      const inventoryFields = [];
+      const inventoryValues = [id];
+      const setInventoryField = (column, value) => {
+        inventoryValues.push(value);
+        inventoryFields.push(`${column}=$${inventoryValues.length}`);
+      };
+
+      if (Object.hasOwn(input, 'minimumStock')) setInventoryField('stock_minimo', input.minimumStock);
+      if (Object.hasOwn(input, 'maximumStock')) setInventoryField('stock_maximo', input.maximumStock);
+      if (Object.hasOwn(input, 'location')) setInventoryField('ubicacion', input.location);
+
+      if (inventoryFields.length) {
+        await db.query(`UPDATE inventario SET ${inventoryFields.join(', ')} WHERE id_producto=$1`, inventoryValues);
+      }
+
+      await audit(db, { ...actor, action: 'PRODUCTO_ACTUALIZADO', description: `Producto ${id} actualizado` });
+      return listProductById(db, id);
+    });
+  } catch (error) {
+    if (error.code === '23505') throw new AppError('El código de barras ya está registrado.', 409, 'DUPLICATE_CODE');
+    if (error.code === '23503' && Object.hasOwn(input, 'categoryId')) {
+      throw new AppError(
+        'La categoría seleccionada no existe.',
+        422,
+        'VALIDATION_ERROR',
+        { fieldErrors: { categoryId: ['La categoría seleccionada no existe.'] } },
+      );
     }
-    await audit(db, { ...actor, action: 'PRODUCTO_ACTUALIZADO', description: `Producto ${id} actualizado` });
-    return listProductById(db, id);
-  });
+    throw error;
+  }
 }
 
 async function listProductById(db, id) {

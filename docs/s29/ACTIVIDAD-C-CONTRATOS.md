@@ -1,8 +1,10 @@
 # Actividad C – DTO y contratos
 
+> **Adenda de cierre S29:** para `PUT /api/productos/:id`, categoría inexistente se rechaza con 422 antes de persistir; producto inexistente responde 404. Campos anulables omitidos permanecen intactos y los enviados explícitamente como `null` se limpian; los campos obligatorios no admiten `null`. Estos contratos están cubiertos por las pruebas nuevas en `backend/tests/producto.s29.test.js` y por persistencia PostgreSQL real aislada en [evidencia 12](evidencia/12-cierre-correcciones-postgres.md). Las referencias de pruebas antiguas más abajo son históricas cuando indiquen otro comportamiento.
+
 ## Alcance y estado
 
-Este documento describe el contrato **vigente** de `POST /api/productos` en el árbol de trabajo basado en `52327dc`; los cambios aún no tienen commit y su ejecución se registra en `evidencia/10-despues-correcciones.txt`. `114df80` identifica únicamente el commit de la evidencia histórica 05. La ruta aplica autorización y validación, forma el actor y delega la creación al servicio compuesto (`backend/src/routes/catalog.routes.js:12,15,17-18`; `backend/src/composition.js:1-6`). Los esquemas reales están en `product.validator.js`; el caso de uso en `catalog.service.js` (`backend/src/validators/product.validator.js:6-20`; `backend/src/services/catalog.service.js:39-65`).
+Este documento detalla principalmente el contrato vigente de POST /api/productos. Las referencias a `52327dc` y a pruebas 23/23 describen evidencia historica, no el estado de cierre; la adenda inicial y evidencia 12 registran el contrato PUT actualizado.
 
 ## 1. DTO de entrada — `POST /api/productos`
 
@@ -177,9 +179,9 @@ La API y el registro que cruza el puerto usan nombres en inglés (`code`, `name`
 
 ## 8. Correspondencia con pruebas vigentes
 
-Las 11 pruebas S29 añadidas se ejecutan junto con las 12 pruebas previas: la línea base antes de estas correcciones y la suite después de C1–C5 registran 23 aprobadas y 0 fallidas (`evidencia/09-baseline-correcciones.txt`; `evidencia/10-despues-correcciones.txt`). El backend de prueba usa pg-mem; estos resultados no equivalen a una ejecución de persistencia contra PostgreSQL real (`backend/tests/producto.s29.test.js:8,25`).
+Las evidencias 09 y 10 registran historicamente 23/23 en la suite previa a estas correcciones. El cierre actual anade cobertura de PUT y PostgreSQL real aislado; no debe interpretarse el resultado antiguo como conteo actual. Ver evidencia 12.
 
-| Caso | Nombre exacto en la prueba | Cobertura y resultado en el árbol de trabajo (base 52327dc) |
+| Caso | Nombre exacto en la prueba | Cobertura y resultado del corte histórico (base 52327dc) |
 |---|---|---|
 | TC-01 | `TC-01 datos válidos crean producto ACTIVO, inventario, DTO y auditoría` | Aprobado; compara el JSON completo de la respuesta 201 (`backend/tests/producto.s29.test.js:106-143`). |
 | TC-02 | `TC-02 nombre nulo, ausente, vacío o en blanco devuelve 422 sin persistir` | Aprobado; incluye null, faltante, vacío y espacios, error `name` y sin filas nuevas (`backend/tests/producto.s29.test.js:145-157`). |
@@ -193,7 +195,7 @@ Las 11 pruebas S29 añadidas se ejecutan junto con las 12 pruebas previas: la l�
 | Extra C | `Extra C active:false en el alta no crea el producto inactivo` | Aprobado (`backend/tests/producto.s29.test.js:285-292`). |
 | Dominio | `regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos` | Aprobado como prueba unitaria; forma parte de las 11 nuevas (`backend/tests/producto.s29.test.js:294-300`). |
 
-El test de integración preexistente también crea una categoría y producto válidos y verifica relación, stock/ubicación y actualización; no cubre por sí solo todos los nuevos casos (`backend/tests/integration.test.js:116-148`). Una comprobación temporal fuera del repositorio confirma que el PUT con categoría positiva inexistente termina en 500 `INTERNAL_ERROR` bajo pg-mem; ese flujo no fue modificado ni se probó contra PostgreSQL real (detalle en `evidencia/11-cambios-correcciones.md`).
+El test de integración preexistente crea una categoría y producto válidos y verifica relación, stock/ubicación y actualización (`backend/tests/integration.test.js:116-148`). El hallazgo histórico del PUT con categoría inexistente, registrado en evidencia 11, quedó corregido y se volvió a probar con pg-mem y PostgreSQL real aislado (evidencia 12).
 
 ## Cambios respecto a la versión previa
 
@@ -204,4 +206,4 @@ El test de integración preexistente también crea una categoría y producto vá
 - El repositorio traduce errores PostgreSQL, mientras el servicio delega por `IProductRepository`; la validación de categoría previa también cubre la diferencia de SQLSTATE observada en pg-mem.
 - `composition.js` crea el adaptador concreto; el servicio solo recibe la interfaz por inyección. El repositorio devuelve un registro neutro en inglés y la auditoría usa `repositories/audit.repository.js`, reexportado por el servicio para los otros módulos.
 - TC-02 ahora incluye `name:null`; TC-07 prueba arranques reales fallidos con los dos límites inválidos solicitados y mantiene la prueba unitaria.
-- `evidencia/04-cambios.md` conserva líneas históricas y quedó superada por 07. La evidencia 05 sigue siendo histórica para el commit `114df80`; los cambios actuales sobre la base `52327dc` se documentan en `evidencia/09-baseline-correcciones.txt`, `evidencia/10-despues-correcciones.txt` y `evidencia/11-cambios-correcciones.md`.
+- `evidencia/04-cambios.md` conserva líneas históricas y quedó superada por 07. La evidencia 05 es histórica para `114df80`; las correcciones C1–C5 se registran en 09–11 y el cierre con PUT/PostgreSQL se registra en evidencia 12.

@@ -27,8 +27,27 @@ export async function request(path, { token, body, headers, ...options } = {}) {
   return payload?.data;
 }
 
+export async function requestFile(path, { token, headers, ...options } = {}) {
+  const response = await fetch(`${API_URL}${path}`, {
+    ...options,
+    headers: {
+      Accept: '*/*',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new ApiError(payload?.message || 'No se pudo descargar el archivo.', response.status, payload?.code, payload?.details);
+  }
+  const disposition = response.headers.get('content-disposition') || '';
+  const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+  const candidate = filenameMatch?.[1] || 'reporte.csv';
+  const filename = /^[A-Za-z0-9_.-]+$/.test(candidate) ? candidate : 'reporte.csv';
+  return { blob: await response.blob(), filename };
+}
+
 export const api = {
   health: () => request('/health'),
-  login: (login, password) => request('/auth/login', { method: 'POST', body: { login, password } }),
   me: (token) => request('/auth/me', { token }),
 };

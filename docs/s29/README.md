@@ -10,6 +10,18 @@ Guía de cierre reproducible para la refactorización de `POST /api/productos` e
 - **S28 - No introducir patrones sin necesidad:** el refactor no reorganiza ventas, inventario ni el catálogo completo; se conserva el alcance del alta (`backend/src/services/catalog.service.js:22-37,67-117`).
 - **S29 - Estructura, DTO, validación y trazabilidad:** este README, la matriz, el ADR, las pruebas y la evidencia enlazada documentan el modelo y su ejecución.
 
+## Actualización de cierre técnico S29
+
+Las secciones históricas que indican que el árbol basado en `52327dc` seguía sin commit, que no se probó PostgreSQL real o que el PUT con categoría inexistente devolvía 500 fueron superadas por la corrección integral descrita en [evidencia 12](evidencia/12-cierre-correcciones-postgres.md). La revisión actual se ejecuta sobre `main`; el hash definitivo se identifica en el commit de esta publicación. Las evidencias originales 01–11 se conservan como registros históricos.
+
+- `PUT /api/productos/:id` verifica producto y categoría antes del `UPDATE`: producto inexistente → 404; categoría inexistente → 422 con `categoryId`; una violación de FK también se traduce a error controlado.
+- En campos anulables, omitir conserva el dato y enviar `null` lo limpia. Los campos obligatorios no aceptan `null`. La nulabilidad se contrastó con `001_initial_schema.sql`.
+- `IProductRepository.js` documenta operaciones, parámetros, resultado y errores con JSDoc, sin introducir TypeScript ni cambiar la inyección de dependencias.
+- La prueba de servicio/repositorio contra PostgreSQL real se ejecutó en la base aislada `nova_market_test`, ya existente en el contenedor `nova-market-reports-pg-test-db`, por loopback `127.0.0.1:55432`. Verificó creación, categoría inválida, actualización, omisión/null, persistencia, rollback y limpieza de fixtures; no usó la base principal/de demostración.
+- Verificaciones ejecutadas: producto S29 13/13; reportes 6/6; regresión de catálogo 1/1; integración PostgreSQL aislada aprobada para productos y cuatro estrategias de reportes; `node --check` de los JavaScript afectados. No se ejecutó la suite backend completa ni E2E de navegador en esta corrección.
+
+Comando PostgreSQL comprobado en Windows, desde `backend/tests/postgres`: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File test.ps1`. El bypass aplica solo al proceso y no cambia la política global. Comandos y resultados están en [evidencia 12](evidencia/12-cierre-correcciones-postgres.md).
+
 ## Niveles de estado
 
 1. **Modelo documentado:** aparece en Actividades A–C, matriz o ADR; no prueba por sí mismo el código.
@@ -19,7 +31,7 @@ Guía de cierre reproducible para la refactorización de `POST /api/productos` e
 
 ## Requisitos del entorno
 
-- Node.js 20 o superior; la evidencia 09 y la ejecución posterior usaron Node.js v22.24.0 (`evidencia/09-baseline-correcciones.txt:1-4`; `evidencia/10-despues-correcciones.txt:1-4`).
+- Node.js 20 o superior. Las evidencias históricas 09/10 usaron v22.24.0; la validación de cierre registrada en evidencia 12 usó Node.js v24.19.0.
 - El `packageManager` del backend declara pnpm 10.34.3 (`backend/package.json:5`), invocable normalmente con Corepack.
 - Docker/PostgreSQL no se requieren para la suite S29 basada en `pg-mem` (`backend/tests/producto.s29.test.js:8,25`); Docker se necesita si se quiere levantar PostgreSQL para un smoke.
 - Las pruebas fijan `DOTENV_CONFIG_PATH` a una ruta inexistente para no cargar configuración local. No se leyó ni publicó ningún `.env`.
@@ -36,15 +48,17 @@ $env:DOTENV_CONFIG_PATH = Join-Path $env:TEMP 'nova-market-s29-nonexistent-doten
 node --test --test-concurrency=1
 ```
 
-La línea base previa a C1–C5 y la ejecución posterior están registradas completas en [09-baseline-correcciones.txt](evidencia/09-baseline-correcciones.txt) y [10-despues-correcciones.txt](evidencia/10-despues-correcciones.txt), con hora, comando, Node, commit base y `git status --short`. Ambas suites dieron **23/23, 0 fallidas**. El código corregido está en un árbol de trabajo basado en `52327dc`, sin commit; `114df80` es solo el commit probado por la evidencia histórica 05 (`evidencia/05-suite-head-actual.txt:4`).
+Las evidencias 09 y 10 registran ejecuciones históricas de la suite completa (23/23) en un árbol basado en `52327dc`. No representan el conteo de esta corrección. El estado posterior y sus comandos están en evidencia 12; la evidencia 05 corresponde al commit histórico `114df80`.
 
 Para ejecutar solo el archivo S29, desde `backend` y conservando la variable de aislamiento:
 
 ```powershell
+$env:DOTENV_CONFIG_PATH = Join-Path $env:TEMP 'nova-market-s29-nonexistent-dotenv'
 node --test --test-concurrency=1 tests/producto.s29.test.js
+Remove-Item Env:DOTENV_CONFIG_PATH -ErrorAction SilentlyContinue
 ```
 
-El archivo contiene 11 pruebas S29: TC-01–TC-07, Extras A–C y regla de dominio. El comando de archivo aislado se ejecutó durante esta revisión; para la ejecución reproducible documentada, ejecutar de nuevo junto con el comando de suite completa.
+El archivo contiene ahora 13 pruebas S29. Los 11 casos TC-01–TC-07, Extras A–C y regla de dominio pertenecen al primer corte; las dos pruebas nuevas de PUT se describen en evidencia 12.
 
 ### Alternativa documentada en `docs/PRUEBAS.md`
 
@@ -86,7 +100,7 @@ Roles/rutas, composición, servicio, puerto y adaptador se observan en `backend/
 
 ## Resultado y pruebas S29
 
-La línea base original fue **12/12** (`evidencia/01-baseline-antes.txt:82-86`); las 11 pruebas S29 nuevas antes de implementar fueron **6 aprobadas y 5 fallidas** (`evidencia/02-pruebas-nuevas-fallan.txt:182-186`). En el árbol basado en `52327dc`, la línea base de correcciones y la suite final fueron **23/23**: 12 pruebas previas más 11 S29 (`evidencia/09-baseline-correcciones.txt`; `evidencia/10-despues-correcciones.txt`).
+La línea base original fue **12/12** (`evidencia/01-baseline-antes.txt:82-86`); las 11 pruebas S29 nuevas antes de implementar fueron **6 aprobadas y 5 fallidas** (`evidencia/02-pruebas-nuevas-fallan.txt:182-186`). Los conteos de 23/23 en evidencias 09/10 son históricos. Las pruebas ejecutadas para el cierre actual se reportan en evidencia 12.
 
 Casos nuevos (títulos idénticos a los tests y a la evidencia 05):
 
@@ -96,7 +110,7 @@ Casos nuevos (títulos idénticos a los tests y a la evidencia 05):
 - Extra A código duplicado responde 409 `DUPLICATE_CODE`; Extra B requiere token y rol autorizado; Extra C `active:false` no desactiva el alta (`backend/tests/producto.s29.test.js:270-292`).
 - Regla de dominio calcula `AGOTADO`, `STOCK_BAJO` y `DISPONIBLE` sin HTTP ni base (`backend/tests/producto.s29.test.js:294-300`).
 
-Los tests de API usan Supertest y `pg-mem`; la prueba de dominio no usa HTTP ni base de datos (`backend/tests/producto.s29.test.js:8,9,25,294-300`). No se probó PostgreSQL real, no se ejecutó smoke en S29 y no hay E2E de navegador; la revisión externa está pendiente (`evidencia/11-cambios-correcciones.md`; `FICHA-REVISION-PARES.md`). No es un despliegue de producción. Las integraciones SUNAT, RENIEC y pagos externos permanecen fuera del alcance, según D04 (`docs/PENDIENTES.md:47`; `docs/AUDITORIA-FUNCIONAL.md:52`). D03 sigue pendiente; no se afirma que F04 esté resuelto ni se cambió la lista de roles (`docs/PENDIENTES.md:46`; `backend/src/routes/catalog.routes.js:12,15,17-18`). El refactor cubre el alta, no listados/actualizaciones/categorías ni otros módulos (`backend/src/services/catalog.service.js:22-37,67-117`). El PUT con categoría positiva inexistente sigue dando 500 genérico en la prueba temporal con pg-mem, fuera del alcance modificado (`evidencia/11-cambios-correcciones.md`).
+Los tests HTTP usan Supertest y `pg-mem`; además, la evidencia 12 incluye integración real aislada con PostgreSQL para crear y actualizar productos. No se ejecutó E2E de navegador ni se probó producción; la revisión externa está pendiente. No es un despliegue productivo. Integraciones SUNAT, RENIEC y pagos externos siguen fuera del alcance (D04); D03 también permanece pendiente y no se cambió la lista de roles. S29 refactoriza el alta y corrige el PUT existente, pero no reorganiza los demás módulos del catálogo, ventas, inventario ni abastecimiento.
 
 ## Variables nuevas de límites
 
@@ -113,7 +127,7 @@ Defaults implementados en `backend/src/config/product-limits.js:1-7` y documenta
 
 ## Diferencias entre documentos de análisis y código vigente
 
-Actividad C se actualizó al contrato vigente. Las evidencias históricas 01–08 no se reescribieron; 05 documenta el commit `114df80`. Esta revisión parte de `52327dc`, con los cambios locales detallados en [11-cambios-correcciones.md](evidencia/11-cambios-correcciones.md). La línea base previa a estas correcciones y la suite final están en las evidencias nuevas 09 y 10.
+Actividad C describe el contrato del alta y su adenda documenta el PUT actual. Las evidencias históricas 01–11 se conservaron; 12 registra el cierre técnico y las validaciones más recientes.
 
 ## Índice
 

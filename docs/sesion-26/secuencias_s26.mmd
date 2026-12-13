@@ -1,0 +1,61 @@
+sequenceDiagram
+  actor Cajero
+  participant POS as POS React
+  participant API as Express + Supabase Auth
+  participant UseCase as sale-creation.service
+  participant Repo as SaleRepository
+  participant DTO as sales.service.getSale
+  participant PG as PostgreSQL
+
+  Cajero->>POS: Agrega primer producto
+  POS->>POS: Guarda UUID y cashRegisterId en localStorage
+  POS->>API: POST /api/ventas + Idempotency-Key
+  API->>API: Valida identidad y rol CAJERO
+  API->>UseCase: create(cashRegisterId, actor, key)
+  UseCase->>UseCase: Valida UUID y SHA-256 del contenido
+  UseCase->>Repo: createOrReuse(actor, caja, key, huella)
+  Repo->>PG: BEGIN; busca (usuario, clave)
+  alt Clave existente y misma huella
+    PG-->>Repo: venta asociada
+    Repo-->>UseCase: replayed=true, saleId
+    UseCase->>DTO: recupera DTO actual
+    DTO->>PG: consulta venta, artículos, pagos y comprobante
+    PG-->>DTO: estado persistido actual
+    DTO-->>UseCase: DTO de venta
+    UseCase-->>API: DTO y marca replay
+    API-->>POS: HTTP 200 + mismo recurso y estado actual
+  else Clave existente con huella distinta
+    PG-->>Repo: asociación previa
+    Repo-->>API: IDEMPOTENCY_KEY_REUSED
+    API-->>POS: HTTP 409; sin cambios
+  else Primera solicitud
+    Repo->>PG: SELECT turno abierto FOR UPDATE
+    PG->>PG: Bloquea el turno contra cierre
+    Repo->>PG: Reconsulta clave y borrador activo
+    alt Borrador activo existe
+      PG-->>Repo: reutiliza id_venta
+    else No existe borrador activo
+      Repo->>PG: INSERT venta y auditoría
+    end
+    Repo->>PG: INSERT clave, huella e id_venta
+    PG-->>Repo: COMMIT
+    Repo-->>UseCase: saleId, replayed=false
+    UseCase->>DTO: recupera DTO actual
+    DTO->>PG: consulta venta, artículos, pagos y comprobante
+    PG-->>DTO: estado persistido actual
+    DTO-->>UseCase: DTO de venta
+    UseCase-->>API: DTO y marca primera respuesta
+    API-->>POS: HTTP 201 + DTO con pagos/comprobante
+  end
+
+  par Reintento concurrente con la misma clave
+    Repo->>PG: SELECT turno abierto FOR UPDATE
+    PG-->>Repo: espera el bloqueo de la primera operación
+  and Persistencia indisponible o constraint falla
+    Repo->>PG: ROLLBACK
+    PG-->>API: error técnico
+    API-->>POS: HTTP 500 genérico sin SQL ni infraestructura
+  end
+
+  Note over POS: Si se pierde la respuesta, conserva UUID/caja y repite tras recarga.
+  Note over PG: Cierre de caja usa el mismo bloqueo; quien obtiene primero el turno serializa la operación.

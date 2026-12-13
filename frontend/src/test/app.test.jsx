@@ -2,157 +2,131 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
 
-const json = (data, status = 200) => Promise.resolve({
-  ok: status >= 200 && status < 300,
+const jsonResponse = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
-  json: () => Promise.resolve(status >= 400 ? data : { success: true, data, message: 'ok' }),
+  headers: { 'Content-Type': 'application/json' },
 });
+const jwt = (sub, exp = Math.floor(Date.now() / 1000) + 3600, email = 'ana@example.test') => {
+  const encode = (value) => btoa(JSON.stringify(value)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  return `${encode({ alg: 'ES256', typ: 'JWT' })}.${encode({ sub, aud: 'authenticated', role: 'authenticated', iss: 'https://test-project.supabase.co/auth/v1', exp, email, session_id: `session-${sub}` })}.test-signature`;
+};
+const testUser = (id = 'auth-user-uuid', email = 'ana@example.test') => ({
+  id, aud: 'authenticated', role: 'authenticated', email,
+  app_metadata: { provider: 'email', providers: ['email'] },
+  user_metadata: { nombre: 'Ana', apellido: 'Prueba' },
+  identities: [], created_at: new Date().toISOString(),
+});
+const authSession = (id = 'auth-user-uuid', email = 'ana@example.test') => {
+  const expires_at = Math.floor(Date.now() / 1000) + 3600;
+  return { access_token: jwt(id, expires_at, email), refresh_token: `refresh-${id}`, token_type: 'bearer', expires_in: 3600, expires_at, user: testUser(id, email) };
+};
+const profile = { id_usuario: 4, nombre: 'Ana', apellido: 'Prueba', correo: 'ana@example.test', usuario: 'ana', rol: 'TRABAJADOR', estado: 'ACTIVO' };
+const storageKey = 'sb-test-project-auth-token';
 
-describe('NOVA MARKET frontend', () => {
+describe('autenticación Supabase de NOVA MARKET', () => {
   beforeEach(() => {
-    sessionStorage.clear();
-    window.history.pushState({}, '', '/');
+    localStorage.clear(); sessionStorage.clear(); window.history.pushState({}, '', '/');
+    vi.stubGlobal('fetch', vi.fn());
   });
 
-  it('muestra login y comunica errores reales del API', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => json({ message: 'Usuario o contraseña incorrectos.', code: 'INVALID_CREDENTIALS' }, 401)));
+  it('rechaza una contraseña incorrecta con el error de Supabase', async () => {
+    fetch.mockImplementation(() => jsonResponse({ code: 'invalid_credentials', msg: 'Invalid login credentials' }, 400));
     render(<App />);
-    expect(screen.getByRole('heading', { name: /bienvenido de nuevo/i })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/usuario o correo/i), { target: { value: 'admin' } });
-    fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'Incorrecta1!' } });
+    fireEvent.change(screen.getByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
+    fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'WrongPass123' } });
     fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
-    expect(await screen.findByText('Usuario o contraseña incorrectos.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Correo o contraseña incorrectos.');
+    expect(fetch.mock.calls[0][0]).toContain('/auth/v1/token?grant_type=password');
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ email: 'ana@example.test', password: 'WrongPass123' });
   });
 
-  it('restaura sesión y bloquea un módulo sin permiso', async () => {
-    sessionStorage.setItem('nova-session', JSON.stringify({
-      token: 'cashier-token',
-      user: { id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' },
-    }));
-    window.history.pushState({}, '', '/admin/usuarios');
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      if (String(url).endsWith('/auth/me')) return json({ id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' });
-      return json({});
-    }));
-    render(<App />);
-    expect(await screen.findByRole('heading', { name: /acceso no autorizado/i })).toBeInTheDocument();
-  });
-
-  it('autentica contra el API, persiste la sesión, muestra carga y lleva al administrador al dashboard', async () => {
-    const user = {
-      id_usuario: 99, nombre: 'Administración', apellido: 'Demo', correo: 'admin123@gmail.com',
-      usuario: 'admin123', rol: 'ADMINISTRADOR', estado: 'ACTIVO',
-    };
-    let resolveLogin;
-    const fetchMock = vi.fn((url, options) => {
-      if (String(url).endsWith('/auth/login')) {
-        expect(JSON.parse(options.body)).toEqual({ login: 'admin123@gmail.com', password: 'DemoLoginTest123!' });
-        return new Promise((resolve) => { resolveLogin = resolve; });
+  it('inicia sesión con signInWithPassword y envía el access token al backend como Bearer', async () => {
+    const activeSession = authSession();
+    let bearer;
+    fetch.mockImplementation((url, options = {}) => {
+      if (String(url).includes('/auth/v1/token?grant_type=password')) return jsonResponse(activeSession);
+      if (String(url).endsWith('/api/auth/me')) {
+        bearer = options.headers.Authorization;
+        return jsonResponse({ success: true, data: profile, message: 'ok' });
       }
-      if (String(url).endsWith('/dashboard/resumen')) {
-        return json({ salesToday: 0, transactions: 0, openCashRegisters: 0, activeAlerts: 0, salesByHour: [], recentActivity: [] });
-      }
-      return json({});
+      if (String(url).endsWith('/api/inventario?q=')) return jsonResponse({ success: true, data: [{ id: 1, code: 'A1', name: 'Arroz', category: 'Abarrotes', stock: 5, minimumStock: 2, status: 'DISPONIBLE' }] });
+      if (String(url).endsWith('/api/productos?q=')) return jsonResponse({ success: true, data: [] });
+      if (String(url).endsWith('/api/categorias')) return jsonResponse({ success: true, data: [] });
+      return jsonResponse({ success: true, data: [] });
     });
-    vi.stubGlobal('fetch', fetchMock);
     render(<App />);
-
-    fireEvent.change(screen.getByLabelText(/usuario o correo/i), { target: { value: ' admin123@gmail.com ' } });
-    fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'DemoLoginTest123!' } });
-    fireEvent.click(screen.getByRole('button', { name: /mostrar contraseña/i }));
-    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute('type', 'text');
-    fireEvent.click(screen.getByRole('button', { name: /ocultar contraseña/i }));
-    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute('type', 'password');
-
+    fireEvent.change(screen.getByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
+    fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'CorrectPass123' } });
     fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
-    expect(await screen.findByText(/verificando acceso/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /verificando acceso/i })).toBeDisabled();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Arroz')).toBeInTheDocument();
+    expect(fetch.mock.calls[0][0]).toContain('/auth/v1/token?grant_type=password');
+    await waitFor(() => expect(bearer).toBe(`Bearer ${activeSession.access_token}`));
+    expect(localStorage.getItem(storageKey)).toContain(activeSession.refresh_token);
+  });
 
-    resolveLogin({
-      ok: true,
-      status: 200,
-      json: () => Promise.resolve({ success: true, data: { token: 'signed-admin-token', user }, message: 'ok' }),
+  it('registra sin enviar un rol y solicita confirmar el correo', async () => {
+    fetch.mockImplementation(() => jsonResponse({ user: testUser(), session: null }));
+    window.history.pushState({}, '', '/registro'); render(<App />);
+    fireEvent.change(screen.getByLabelText(/^nombre$/i), { target: { value: 'Ana' } });
+    fireEvent.change(screen.getByLabelText(/^apellido$/i), { target: { value: 'Prueba' } });
+    fireEvent.change(screen.getByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
+    fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'SafePass123' } });
+    fireEvent.change(screen.getByLabelText(/confirmar contraseña/i), { target: { value: 'SafePass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /registrarme/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/confirma la dirección/i);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(fetch.mock.calls[0][0]).toContain('/auth/v1/signup');
+    expect(body.data).toEqual({ nombre: 'Ana', apellido: 'Prueba' });
+    expect(body).not.toHaveProperty('role'); expect(body.data).not.toHaveProperty('role');
+  });
+
+  it('envía la recuperación a Supabase con la ruta de retorno configurada', async () => {
+    fetch.mockImplementation(() => jsonResponse({}));
+    window.history.pushState({}, '', '/recuperar-contrasena'); render(<App />);
+    fireEvent.change(screen.getByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
+    fireEvent.click(screen.getByRole('button', { name: /enviar enlace/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/recibirás un enlace/i);
+    expect(fetch.mock.calls[0][0]).toContain('/auth/v1/recover?redirect_to=');
+    expect(decodeURIComponent(fetch.mock.calls[0][0])).toContain('/restablecer-contrasena');
+  });
+
+  it('restablece la contraseña usando la sesión de recuperación del cliente Supabase', async () => {
+    localStorage.setItem(storageKey, JSON.stringify(authSession()));
+    fetch.mockImplementation((url) => String(url).includes('/api/auth/me')
+      ? jsonResponse({ success: true, data: profile })
+      : jsonResponse({ user: testUser() }));
+    window.history.pushState({}, '', '/restablecer-contrasena'); render(<App />);
+    fireEvent.change(await screen.findByLabelText(/nueva contraseña/i), { target: { value: 'NewSafePass123' } });
+    fireEvent.change(screen.getByLabelText(/confirmar contraseña/i), { target: { value: 'NewSafePass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /guardar contraseña/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/actualizó correctamente/i);
+    const update = fetch.mock.calls.find(([url]) => String(url).includes('/auth/v1/user'));
+    expect(update[1].method).toBe('PUT'); expect(JSON.parse(update[1].body)).toMatchObject({ password: 'NewSafePass123' });
+  });
+
+  it('restaura TRABAJADOR desde Supabase y oculta las acciones de edición', async () => {
+    localStorage.setItem(storageKey, JSON.stringify(authSession()));
+    fetch.mockImplementation((url) => {
+      if (String(url).endsWith('/api/auth/me')) return jsonResponse({ success: true, data: profile });
+      if (String(url).endsWith('/api/inventario?q=')) return jsonResponse({ success: true, data: [{ id: 1, code: 'A1', name: 'Arroz', category: 'Abarrotes', stock: 5, minimumStock: 2, status: 'DISPONIBLE' }] });
+      if (String(url).endsWith('/api/productos?q=')) return jsonResponse({ success: true, data: [] });
+      if (String(url).endsWith('/api/categorias')) return jsonResponse({ success: true, data: [] });
+      return jsonResponse({ success: true, data: [] });
     });
-
-    expect(await screen.findByRole('heading', { name: /panel de operaciones/i })).toBeInTheDocument();
-    expect(JSON.parse(sessionStorage.getItem('nova-session'))).toEqual({ token: 'signed-admin-token', user });
+    window.history.pushState({}, '', '/inventario'); render(<App />);
+    expect(await screen.findByText('Arroz')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /registrar movimiento|nuevo producto/i })).not.toBeInTheDocument();
   });
 
-  it('valida campos vacíos sin enviar credenciales al API', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+  it('cierra la sesión Supabase y elimina la sesión persistida', async () => {
+    localStorage.setItem(storageKey, JSON.stringify(authSession()));
+    fetch.mockImplementation((url) => String(url).includes('/api/auth/me')
+      ? jsonResponse({ success: true, data: profile })
+      : new Response(null, { status: 204 }));
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/usuario o correo y tu contraseña/i);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('carga POS desde API y deja integraciones financieras deshabilitadas', async () => {
-    sessionStorage.setItem('nova-session', JSON.stringify({
-      token: 'cashier-token',
-      user: { id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' },
-    }));
-    window.history.pushState({}, '', '/pos');
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const value = String(url);
-      if (value.endsWith('/auth/me')) return json({ id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' });
-      if (value.endsWith('/caja/estado')) return json({ shiftId: 1, cashRegisterId: 1, code: 'CAJA-01', initialAmount: 200 });
-      if (value.endsWith('/productos')) return json([{ id: 1, code: '7750001', name: 'Arroz extra', price: 24.9, stock: 10, minimumStock: 2, category: 'Abarrotes', status: 'DISPONIBLE' }]);
-      return json({});
-    }));
-    render(<App />);
-    expect(await screen.findByText(/tarjeta, yape y plin permanecen deshabilitados/i)).toBeInTheDocument();
-    expect(screen.getByText('API conectada')).toBeInTheDocument();
-  });
-
-  it('valida los datos de factura antes de confirmar el cobro', async () => {
-    sessionStorage.setItem('nova-session', JSON.stringify({
-      token: 'cashier-token',
-      user: { id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' },
-    }));
-    window.history.pushState({}, '', '/pos');
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const value = String(url);
-      if (value.endsWith('/auth/me')) return json({ id_usuario: 2, nombre: 'María', apellido: 'López', usuario: 'mlopez', rol: 'CAJERO', estado: 'ACTIVO' });
-      if (value.endsWith('/caja/estado')) return json({ shiftId: 1, cashRegisterId: 1, code: 'CAJA-01', initialAmount: 200 });
-      if (value.endsWith('/productos')) return json([{ id: 1, code: '7750001', name: 'Arroz extra', price: 24.9, stock: 10, minimumStock: 2, category: 'Abarrotes', status: 'DISPONIBLE' }]);
-      if (value.endsWith('/ventas')) return json({ id: 10, total: 24.9, pending: 24.9, items: [] });
-      if (value.endsWith('/ventas/10/items')) return json({ id: 10, total: 24.9, pending: 24.9, items: [{ id: 5, productId: 1, quantity: 1, price: 24.9, subtotal: 24.9 }] });
-      return json({});
-    }));
-    render(<App />);
-    fireEvent.change(await screen.findByLabelText(/buscar por/i), { target: { value: 'Arroz' } });
-    fireEvent.click(await screen.findByRole('button', { name: /arroz extra/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /cobrar ahora/i }));
-    fireEvent.change(screen.getByLabelText(/tipo de comprobante/i), { target: { value: 'FACTURA' } });
-    fireEvent.change(screen.getByLabelText(/razón social/i), { target: { value: 'Comercial de prueba' } });
-    fireEvent.change(screen.getByLabelText(/ruc/i), { target: { value: '2012345' } });
-    const submit = screen.getByRole('button', { name: /confirmar y emitir factura/i });
-    expect(submit).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(/ruc/i), { target: { value: '20123456789' } });
-    expect(submit).toBeEnabled();
-  });
-
-  it('muestra un estado de error y permite reintentar', async () => {
-    sessionStorage.setItem('nova-session', JSON.stringify({
-      token: 'admin-token',
-      user: { id_usuario: 1, nombre: 'Carlos', apellido: 'Ramos', usuario: 'admin', rol: 'ADMINISTRADOR', estado: 'ACTIVO' },
-    }));
-    window.history.pushState({}, '', '/dashboard');
-    let dashboardCalls = 0;
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const value = String(url);
-      if (value.endsWith('/auth/me')) return json({ id_usuario: 1, nombre: 'Carlos', apellido: 'Ramos', usuario: 'admin', rol: 'ADMINISTRADOR', estado: 'ACTIVO' });
-      if (value.endsWith('/dashboard/resumen')) {
-        dashboardCalls += 1;
-        return dashboardCalls === 1 ? json({ message: 'Base de datos no disponible.' }, 503) : json({ salesToday: 0, transactions: 0, openCashRegisters: 0, activeAlerts: 0, salesByHour: [], recentActivity: [] });
-      }
-      return json({});
-    }));
-    render(<App />);
-    expect(await screen.findByText('Base de datos no disponible.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }));
-    await waitFor(() => expect(screen.getByText(/ventas por hora/i)).toBeInTheDocument());
+    fireEvent.click(await screen.findByRole('button', { name: /cerrar sesión/i }));
+    await waitFor(() => expect(localStorage.getItem(storageKey)).toBeNull());
+    expect(await screen.findByRole('heading', { name: /bienvenido de nuevo/i })).toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/auth/v1/logout'))).toBe(true);
   });
 });
