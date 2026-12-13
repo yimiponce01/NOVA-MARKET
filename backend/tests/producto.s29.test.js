@@ -309,6 +309,79 @@ test('Extra C active:false en el alta no crea el producto inactivo', async () =>
   assert.equal(stored.rows[0].estado, 'ACTIVO');
 });
 
+test('PUT de producto rechaza categoría inexistente sin modificar ni auditar el producto', async () => {
+  const input = productInput();
+  const created = await request(app).post('/api/productos').set(auth(adminToken)).send(input);
+  assert.equal(created.status, 201);
+  const productId = created.body.data.id;
+  const before = await pool.query(
+    'SELECT id_categoria,nombre,descripcion,precio_venta,estado FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  const auditBefore = await pool.query(
+    "SELECT count(*)::int AS total FROM auditoria WHERE accion='PRODUCTO_ACTUALIZADO' AND descripcion=$1",
+    [`Producto ${productId} actualizado`],
+  );
+
+  const response = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({
+    categoryId: 2147483647,
+    name: 'No debe persistirse',
+  });
+
+  assert.equal(response.status, 422);
+  assertFieldError(response, 'categoryId');
+  const after = await pool.query(
+    'SELECT id_categoria,nombre,descripcion,precio_venta,estado FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  const auditAfter = await pool.query(
+    "SELECT count(*)::int AS total FROM auditoria WHERE accion='PRODUCTO_ACTUALIZADO' AND descripcion=$1",
+    [`Producto ${productId} actualizado`],
+  );
+  assert.deepEqual(after.rows, before.rows);
+  assert.equal(auditAfter.rows[0].total, auditBefore.rows[0].total);
+});
+
+test('PUT conserva campos omitidos, limpia anulables con null y rechaza limpiar campos obligatorios', async () => {
+  const input = productInput({ description: 'Descripción inicial', maximumStock: 20, location: 'A-01' });
+  const created = await request(app).post('/api/productos').set(auth(adminToken)).send(input);
+  assert.equal(created.status, 201);
+  const productId = created.body.data.id;
+
+  const normalUpdate = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({
+    name: 'Producto actualizado',
+    price: 18.75,
+  });
+  assert.equal(normalUpdate.status, 200);
+  assert.equal(normalUpdate.body.data.name, 'Producto actualizado');
+  assert.equal(normalUpdate.body.data.description, input.description);
+  assert.equal(normalUpdate.body.data.maximumStock, input.maximumStock);
+  assert.equal(normalUpdate.body.data.location, input.location);
+
+  const clearUpdate = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({
+    description: null,
+    maximumStock: null,
+    location: null,
+  });
+  assert.equal(clearUpdate.status, 200);
+  assert.equal(clearUpdate.body.data.description, null);
+  assert.equal(clearUpdate.body.data.maximumStock, null);
+  assert.equal(clearUpdate.body.data.location, null);
+
+  const beforeInvalidUpdate = await pool.query(
+    'SELECT nombre,descripcion,precio_venta FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  const invalidUpdate = await request(app).put(`/api/productos/${productId}`).set(auth(adminToken)).send({ name: null });
+  assert.equal(invalidUpdate.status, 422);
+  assertFieldError(invalidUpdate, 'name');
+  const afterInvalidUpdate = await pool.query(
+    'SELECT nombre,descripcion,precio_venta FROM producto WHERE id_producto=$1',
+    [productId],
+  );
+  assert.deepEqual(afterInvalidUpdate.rows, beforeInvalidUpdate.rows);
+});
+
 test('regla de dominio calcula AGOTADO, STOCK_BAJO y DISPONIBLE sin HTTP ni base de datos', async () => {
   const { getInitialStock, getStockStatus } = await import('../src/domain/product.js');
   assert.equal(getInitialStock(undefined), 0);

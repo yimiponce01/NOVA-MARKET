@@ -1,4 +1,4 @@
-# PostgreSQL real aislado para reportes
+# PostgreSQL real aislado para reportes y catálogo S29
 
 Este entorno usa PostgreSQL oficial 16, la base `nova_market_test`, el usuario exclusivo `nova_market_test_user`, el puerto local `127.0.0.1:55432` y el volumen exclusivo `nova-market-reports-pg-test-data`. No lee ni modifica archivos `.env` del proyecto. `start.ps1` crea una contraseña aleatoria local en `.env.test`, ignorada por Git.
 
@@ -7,11 +7,13 @@ Desde PowerShell, en `backend/tests/postgres`:
 ```powershell
 ./start.ps1
 ./check.ps1
-./test.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 ./stop.ps1
 ```
 
-Las pruebas aplican a esta instancia aislada 001, 002 y 004, que son compatibles con PostgreSQL estándar. Se omite deliberadamente 003 porque crea los vínculos y triggers de Supabase Auth y requiere `auth.users`, que este servicio no ofrece. Por eso este entorno valida reportes y no representa la instalación completa ni puede validar login. Los fixtures se insertan dentro de una transacción de prueba y se revierten al terminar. El historial de migraciones de esta base de pruebas es independiente; no se ejecutan migraciones contra otro servicio.
+El arnés comprueba conexión loopback, puerto, base y usuario antes de ejecutar. `validate-reports.mjs` aplica a esta instancia aislada 001, 002 y 004 si faltan; se omite deliberadamente 003 porque requiere `auth.users`. Esta base no representa la instalación completa ni valida login.
+
+`validate-reports.mjs` prueba estrategias y reportes con fixtures transaccionales que se revierten. `validate-products.mjs` usa las funciones reales de servicio/repositorio contra PostgreSQL: creación e inventario inicial, categoría inválida, actualización, distinción omitido/null, restricciones reales de nulabilidad y rollback al chocar con código duplicado. Los fixtures de catálogo se eliminan en un bloque controlado al finalizar; únicamente se borran filas con códigos/categoría generados para esa ejecución. Ninguna prueba se conecta a la base de demostración o producción.
 
 Los scripts de Docker seleccionan explícitamente el proyecto `nova-market-reports-test`, el compose de esta carpeta, el contenedor `nova-market-reports-pg-test-db` y el volumen `nova-market-reports-pg-test-data`. `stop.ps1` solo detiene ese servicio y conserva el volumen para inspección. No uses `down -v`; no es necesario para la limpieza habitual.
 
