@@ -6,6 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/response.js';
 import { validate } from '../validators/validate.js';
 import * as service from '../services/sales.service.js';
+import { paymentProcessor } from '../composition.js';
 
 const sales = Router();
 const receipts = Router();
@@ -35,7 +36,7 @@ sales.post('/:id/pagos', validate(paymentSchema), asyncHandler(async (req, res) 
   ok(res, await service.addPayment(Number(req.params.id), {
     ...req.body,
     idempotencyKey: parseIdempotencyKey(req.get('Idempotency-Key')),
-  }, { userId: req.user.sub, ip: req.ip }), 'Pago registrado.', 201)));
+  }, { userId: req.user.sub, ip: req.ip }, { paymentProcessor }), 'Pago registrado.', 201)));
 sales.post('/:id/confirmar', asyncHandler(async (req, res) =>
   ok(res, await service.confirmSale(Number(req.params.id), { userId: req.user.sub, ip: req.ip }), 'Venta confirmada.')));
 sales.post('/:id/anular', asyncHandler(async (req, res) =>

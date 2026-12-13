@@ -1,0 +1,9 @@
+test_id,escenario,comando,resultado,estado,observacion
+TC-S25-01,"Configuración válida de development/test/production, flag y ausencia de JWT_SECRET","cd backend; node --test --test-concurrency=1",5 casos de app-config aprobados dentro de 58 pruebas,VERIFICADO,"Suite backend completa: 58 aprobadas, 0 fallidas, 0 omitidas"
+TC-S25-02,"Variables ausentes, tipos, rangos, ambiente y URL de producción inválidos","cd backend; node --test --test-concurrency=1",incluido en 5 casos de app-config aprobados,VERIFICADO,"No se probó un servidor real con proveedor Supabase"
+TC-S25-03,"CSV escaping, fórmulas, filtros e historial único","cd backend; node --test --test-concurrency=1",pruebas de reportes aprobadas,VERIFICADO,"Unit tests usan ejecutor controlado; integración HTTP usa pg-mem"
+TC-S25-04,"Autorización, feature flag, endpoint CSV y pagos/idempotencia","cd backend; node --test --test-concurrency=1",suite backend completa aprobada,VERIFICADO,"Incluye ruta admin, rechazo por rol, fallo inyectado y operación de pago en pg-mem"
+TC-S25-05,"Contrato, inyección, efectivo local y rechazo de métodos externos","cd backend; node --test --test-concurrency=1",suite backend completa aprobada,VERIFICADO,"No representa cobro externo"
+TC-S25-06,"Flag UI y descarga CSV en AdminPage","cd frontend; node_modules/.bin/vitest.cmd run",11 pruebas aprobadas en 3 archivos,VERIFICADO,"Incluye 2 pruebas nuevas reportExport.test.jsx"
+TC-S25-07,"Build de producción del frontend","cd frontend; node_modules/.bin/vite.cmd build",Build aprobado con advertencia de chunk mayor a 500 kB,VERIFICADO,"No se cambió configuración de chunks"
+TC-S25-08,"Pruebas contra PostgreSQL real aislado","cd backend/tests/postgres; docker compose ... ps",No ejecutado; acceso a Docker Engine denegado,NO EJECUTADO,"El test harness está limitado a loopback:55432/nova_market_test; el proceso no pudo acceder al named pipe Docker"

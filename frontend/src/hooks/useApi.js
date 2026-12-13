@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../context/useAuth.js';
-import { request } from '../services/apiClient.js';
+import { request, requestFile } from '../services/apiClient.js';
 import { supabaseAuth } from '../services/supabaseAuth.js';
 
 export function useApi() {
@@ -8,6 +8,10 @@ export function useApi() {
   return useCallback(async (path, options = {}) => {
     try {
       const token = await supabaseAuth.getAccessToken();
+      if (options.responseType === 'file') {
+        const { responseType, ...fileOptions } = options;
+        return await requestFile(path, { ...fileOptions, token });
+      }
       return await request(path, { ...options, token });
     } catch (error) {
       if (error.status === 401) logout();

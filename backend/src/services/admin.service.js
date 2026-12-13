@@ -16,6 +16,12 @@ const reportStrategies = new Map([
   ['inventario', new InventoryReportStrategy()],
   ['caja', new CashReportStrategy()],
 ]);
+const reportColumns = new Map([
+  ['ventas', ['date', 'transactions', 'units', 'total']],
+  ['productos', ['id', 'product', 'units', 'total']],
+  ['inventario', ['product', 'category', 'stock', 'minimumStock', 'price', 'value']],
+  ['caja', ['id', 'cashRegister', 'cashier', 'openedAt', 'closedAt', 'initialAmount', 'expectedAmount', 'countedAmount', 'diferencia', 'cashPayments', 'cardPayments', 'yapePayments', 'plinPayments']],
+]);
 
 export async function listUsers() {
   const result = await query(`SELECT u.id_usuario AS id,u.nombre AS name,u.apellido AS surname,u.dni,u.correo AS email,
@@ -131,6 +137,38 @@ export async function report(type, filters, userId, queryExecutor = query) {
     [userId, `Reporte de ${type}`, type.toUpperCase(), `Registros generados: ${rows.length}`]);
   return { type, generatedAt: new Date().toISOString(), rows };
 }
+
+function csvCell(value) {
+  let text = value == null ? '' : String(value);
+  // Spreadsheet applications may ignore leading control/space characters before
+  // evaluating a formula. Prefix an apostrophe in the exported copy only.
+  if (/^[\u0000-\u0020]*[=+\-@]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
+}
+
+export async function exportReportCsv(type, filters, userId, {
+  queryExecutor = query,
+  featureEnabled = env.features.reportExport,
+} = {}) {
+  if (!featureEnabled) {
+    throw new AppError('La exportación de reportes está deshabilitada.', 503, 'FEATURE_DISABLED');
+  }
+  // Reuse the report operation so its filters, strategy, and one history insert
+  // remain the same for JSON and CSV exports.
+  const generated = await report(type, filters, userId, queryExecutor);
+  const rows = generated.rows;
+  const columns = rows.length ? Object.keys(rows[0]) : reportColumns.get(type) || [];
+  const csv = columns.length
+    ? [columns.map(csvCell).join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n')
+    : '';
+  return {
+    filename: `reporte-${type}.csv`,
+    contentType: 'text/csv; charset=utf-8',
+    csv,
+    rowCount: rows.length,
+  };
+}
+
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], ...options });

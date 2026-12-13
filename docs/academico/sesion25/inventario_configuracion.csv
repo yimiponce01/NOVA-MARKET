@@ -1,0 +1,23 @@
+clave,clasificacion,tipo,regla,default,uso
+NODE_ENV,Ambiente,enum,development|test|production,development,Selecciona validación de configuración
+PORT,Servidor,entero,1-65535 excepto test acepta 0,4000,Puerto HTTP
+DATABASE_URL,Secreto/BD,URL PostgreSQL,protocolo postgres o postgresql y host/base requeridos,vacío,Conexión preferente; nunca imprimir
+DB_HOST,BD,texto,host requerido cuando usa variables DB_*,localhost,Conexión alternativa
+DB_PORT,BD,entero,1-65535,5432,Conexión alternativa
+DB_NAME,BD,texto,no vacío,nova_market,Conexión alternativa
+DB_USER,BD,texto,no vacío,nova_user,Conexión alternativa
+DB_PASSWORD,Secreto,texto,requerido si no hay DATABASE_URL,vacío,Conexión alternativa; nunca versionar
+DB_POOL_MAX,BD,entero,1-100,10,Tamaño máximo del pool
+DATABASE_SSL,BD,boolean,true|false,false,Configura SSL de la conexión
+SUPABASE_URL,Identidad,URL HTTP/HTTPS y HTTPS obligatorio en production,URL válida,vacío,Emisor/servicio Supabase Auth
+SUPABASE_PUBLISHABLE_KEY,Identidad/clave pública,formato publishable o anon JWT,formato reconocido,vacío,Cliente Auth
+SUPABASE_ANON_KEY,Identidad/clave pública,formato publishable o anon JWT,formato reconocido,vacío,Compatibilidad heredada cuando falta publishable key
+SUPABASE_SERVICE_ROLE_KEY,Secreto,credencial,opcional,ninguno,Operaciones administrativas; no imprimir
+CORS_ORIGINS,Seguridad,lista de orígenes HTTP/HTTPS,orígenes válidos separados por coma,http://localhost:5173,Control CORS
+FEATURE_REPORT_EXPORT,Feature flag,boolean,true|false,false,Control backend de exportación CSV
+PAYMENT_DRIVER,Punto de variación,enum,local-cash|disabled,local-cash,local-cash procesa solo efectivo y disabled rechaza todo; sin gateway externo
+PRODUCT_CODE_MIN/PRODUCT_CODE_MAX,Límite de negocio,enteros positivos,min <= max,1/20,Límites actuales productos
+PRODUCT_NAME_MIN/PRODUCT_NAME_MAX,Límite de negocio,enteros positivos,min <= max,2/100,Límites actuales productos
+PRODUCT_DESCRIPTION_MAX/PRODUCT_LOCATION_MAX,Límite de negocio,entero positivo,>0,255/50,Límites actuales productos
+VITE_FEATURE_REPORT_EXPORT,Feature flag UI,boolean textual,true|false,false,Visibilidad UI; no sustituye auth backend
+VITE_API_URL,Frontend,URL,URL de API,http://localhost:4000/api,Destino de API

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { report } from '../src/services/admin.service.js';
+import { exportReportCsv, report } from '../src/services/admin.service.js';
 import { SalesReportStrategy } from '../src/services/reports/sales-report.strategy.js';
 import { ProductsReportStrategy } from '../src/services/reports/products-report.strategy.js';
 import { InventoryReportStrategy } from '../src/services/reports/inventory-report.strategy.js';
@@ -94,4 +94,49 @@ test('error al registrar historial se propaga y no devuelve un reporte exitoso',
     (error) => error === failure,
   );
   assert.equal(calls, 2);
+});
+
+test('exportación CSV conserva filtros, escapa celdas y registra una sola ejecución', async () => {
+  const calls = [];
+  const original = '=1+1';
+  const rows = [{ product: 'A, "B"', note: 'línea 1\r\nlínea 2', formula: original, plus: '+1+1', minus: '-1+1', evasive: '\t@SUM(A1:A2)', carriage: '\r=CMD()', newline: '\n+2' }];
+  const result = await exportReportCsv('ventas', { from: '2026-01-01' }, 42, {
+    featureEnabled: true,
+    queryExecutor: async (sql, params) => {
+      calls.push({ sql, params });
+      return calls.length === 1 ? { rows } : { rows: [] };
+    },
+  });
+  assert.equal(result.contentType, 'text/csv; charset=utf-8');
+  assert.match(result.csv, /"A, ""B"""/);
+  assert.match(result.csv, /"línea 1\r\nlínea 2"/);
+  assert.match(result.csv, /"'=1\+1"/);
+  assert.match(result.csv, /"'\+1\+1"/);
+  assert.match(result.csv, /"'-1\+1"/);
+  assert.match(result.csv, /"'\t@SUM\(A1:A2\)"/);
+  assert.match(result.csv, /"'\r=CMD\(\)"/);
+  assert.match(result.csv, /"'\n\+2"/);
+  assert.equal(rows[0].formula, original, 'no altera el objeto recibido ni los datos de origen');
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].sql, /INSERT INTO reporte/);
+  assert.deepEqual(calls[0].params, ['2026-01-01']);
+});
+
+test('exportación CSV deshabilitada rechaza sin consultar reportes ni insertar historial', async () => {
+  let calls = 0;
+  await assert.rejects(exportReportCsv('ventas', {}, 42, {
+    featureEnabled: false,
+    queryExecutor: async () => { calls += 1; return { rows: [] }; },
+  }), (error) => error.status === 503 && error.code === 'FEATURE_DISABLED');
+  assert.equal(calls, 0);
+});
+
+test('exportación sin filas conserva encabezados conocidos del reporte', async () => {
+  let calls = 0;
+  const result = await exportReportCsv('inventario', {}, 42, {
+    featureEnabled: true,
+    queryExecutor: async () => { calls += 1; return { rows: [] }; },
+  });
+  assert.match(result.csv, /^"product","category","stock","minimumStock","price","value"$/);
+  assert.equal(calls, 2, 'una consulta de reporte y un registro de historial');
 });

@@ -92,10 +92,13 @@ export async function removeSaleItem(saleId, detailId, actor) {
   });
 }
 
-export async function addPayment(saleId, input, actor) {
+export async function addPayment(saleId, input, actor, { paymentProcessor } = {}) {
   const key = input.idempotencyKey;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(key || ''))) {
     throw new AppError('Se requiere una clave UUID valida para registrar el pago.', 400, 'IDEMPOTENCY_KEY_REQUIRED');
+  }
+  if (!paymentProcessor || typeof paymentProcessor.process !== 'function') {
+    throw new AppError('El procesador de pagos no está configurado.', 503, 'PAYMENT_PROCESSOR_NOT_CONFIGURED');
   }
 
   const existingPayment = (row) => ({
@@ -132,20 +135,24 @@ export async function addPayment(saleId, input, actor) {
       if (locked.rows[0].estado !== 'EN_PROCESO') {
         throw new AppError('La venta ya no puede modificarse.', 409, 'SALE_NOT_EDITABLE');
       }
-      if (input.method !== 'EFECTIVO') {
-        throw new AppError('La integracion financiera no esta configurada.', 503, 'INTEGRATION_NOT_CONFIGURED');
-      }
       const sale = await getSale(saleId, actor.userId, db);
       if (sale.total <= 0) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
       if (input.amount > sale.pending + 0.001) throw new AppError('El monto aplicado supera el saldo pendiente.', 422, 'PAYMENT_EXCEEDS_BALANCE');
-      if (input.receivedAmount == null || Number(input.receivedAmount) < Number(input.amount)) {
+      if (input.method === 'EFECTIVO' && (input.receivedAmount == null || Number(input.receivedAmount) < Number(input.amount))) {
         throw new AppError('El monto recibido no cubre el pago.', 422, 'INSUFFICIENT_CASH');
+      }
+      // The injected implementation is a local, side-effect-free policy. External
+      // provider calls must not be added inside this transaction without a separate
+      // distributed idempotency/settlement design.
+      const processorResult = await paymentProcessor.process({ ...input, saleId, actor });
+      if (processorResult?.approved !== true) {
+        throw new AppError('El procesador no aprobó el pago.', 402, 'PAYMENT_DECLINED');
       }
       const result = await db.query(`INSERT INTO pago(id_venta,monto,monto_recibido,metodo_pago,estado,referencia,idempotency_key)
         VALUES ($1,$2,$3,$4,'APROBADO',$5,$6)
         RETURNING id_pago AS id,id_venta AS sale_id,metodo_pago AS method,monto AS amount,
           monto_recibido AS "receivedAmount",estado AS status,referencia AS reference`,
-      [saleId, input.amount, input.receivedAmount || null, input.method, input.reference || null, key]);
+      [saleId, input.amount, input.receivedAmount || null, input.method, processorResult.reference || input.reference || null, key]);
       return existingPayment(result.rows[0]);
     });
   } catch (error) {

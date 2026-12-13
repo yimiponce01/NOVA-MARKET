@@ -499,6 +499,32 @@ test('factura exige RUC y respaldo no finge integración', async () => {
   assert.equal(forbiddenReport.body.code, 'FORBIDDEN');
 });
 
+test('exportación de reportes respeta flag y rol, y registra historial una sola vez', async () => {
+  const { env } = await import('../src/config/env.js');
+  const previous = env.features.reportExport;
+  try {
+    env.features.reportExport = false;
+    const disabled = await request(app).get('/api/reportes/productos/export').set(auth(tokens.admin));
+    assert.equal(disabled.status, 503);
+    assert.equal(disabled.body.code, 'FEATURE_DISABLED');
+
+    env.features.reportExport = true;
+    const before = (await pool.query('SELECT count(*)::int AS count FROM reporte')).rows[0].count;
+    const forbidden = await request(app).get('/api/reportes/productos/export').set(auth(tokens.cashier));
+    assert.equal(forbidden.status, 403);
+    assert.equal((await pool.query('SELECT count(*)::int AS count FROM reporte')).rows[0].count, before);
+
+    const exported = await request(app).get('/api/reportes/productos/export?from=2026-01-01').set(auth(tokens.admin));
+    assert.equal(exported.status, 200);
+    assert.match(exported.headers['content-type'], /text\/csv/);
+    assert.match(exported.headers['content-disposition'], /reporte-productos\.csv/);
+    assert.match(exported.text, /producto|units|total/i);
+    assert.equal((await pool.query('SELECT count(*)::int AS count FROM reporte')).rows[0].count, before + 1);
+  } finally {
+    env.features.reportExport = previous;
+  }
+});
+
 test('auditoría contiene operaciones críticas ejecutadas', async () => {
   const response = await request(app).get('/api/auditoria').set(auth(tokens.admin));
   assert.equal(response.status, 200);
@@ -602,6 +628,38 @@ test('pago fallido puede reintentarse con la misma clave sin duplicar el pago', 
   assert.equal(repeated.body.data.id, retried.body.data.id);
   assert.equal(conflictingReplay.status, 409);
   assert.equal(conflictingReplay.body.code, 'IDEMPOTENCY_KEY_REUSED');
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM pago WHERE id_venta=$1', [sale.id])).rows[0].count, 1);
+  await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier)).expect(200);
+});
+
+test('un fallo del procesador inyectado no persiste el pago y puede reintentarse', async () => {
+  const sale = await createDraftSale();
+  const { paymentProcessor } = await import('../src/composition.js');
+  const original = paymentProcessor.process;
+  const key = '00000000-0000-4000-8000-000000000021';
+  let calls = 0;
+  try {
+    paymentProcessor.process = async () => {
+      calls += 1;
+      throw Object.assign(new Error('Procesador temporalmente no disponible.'), {
+        status: 503, code: 'PAYMENT_PROVIDER_UNAVAILABLE',
+      });
+    };
+    const failed = await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+      .set('Idempotency-Key', key)
+      .send({ method: 'EFECTIVO', amount: sale.total, receivedAmount: sale.total });
+    assert.equal(failed.status, 503);
+    assert.equal(failed.body.code, 'PAYMENT_PROVIDER_UNAVAILABLE');
+    assert.equal((await pool.query('SELECT 1 FROM pago WHERE id_venta=$1', [sale.id])).rowCount, 0);
+  } finally {
+    paymentProcessor.process = original;
+  }
+
+  const retry = await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', key)
+    .send({ method: 'EFECTIVO', amount: sale.total, receivedAmount: sale.total });
+  assert.equal(calls, 1);
+  assert.equal(retry.status, 201);
   assert.equal((await pool.query('SELECT count(*)::int AS count FROM pago WHERE id_venta=$1', [sale.id])).rows[0].count, 1);
   await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier)).expect(200);
 });
