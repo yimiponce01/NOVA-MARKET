@@ -247,6 +247,9 @@ describe('POS: un nuevo hito tras una compra pagada', () => {
 
     expect(await screen.findByRole('heading', { name: '¡ERES NUESTRO CLIENTE MÁS FIEL!' })).toBeInTheDocument();
     expect(text(screen.getByText(/^Hito/))).toBe('Hito 1,000 · Cliente legendario');
+    // La animación del comprobante convive con la celebración de fidelidad (una sola de cada una).
+    expect(screen.getAllByText('Comprobante generado')).toHaveLength(1);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(identifyBodies).toEqual([{ dni: '70000999', consent: false }, { dni: '70000999', consent: false }]);
     const confirm = apiMock.mock.calls.find(([path]) => path === '/ventas/81/confirmar');
     expect(confirm[1]).toEqual({ method: 'POST', body: { customerId: 5 } });

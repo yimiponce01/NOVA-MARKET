@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, Minus, Plus, Search, ShoppingCart, Trash2, WalletCards } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
+import ReceiptPrintAnimation, { playReceiptPrintSound } from '../components/ReceiptPrintAnimation.jsx';
 import { useAuth } from '../context/useAuth.js';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
@@ -12,6 +13,9 @@ const ACTIVE_SALE_KEY = 'nova-market-pos-active-sale';
 const PENDING_CREATION_KEY = 'nova-market-pos-pending-creation';
 const pendingCreationKeyFor = (userId) => `${PENDING_CREATION_KEY}-${userId}`;
 const paymentKeyFor = (saleId) => `nova-market-pos-payment-${saleId}`;
+// Comprobantes ya animados: evita repetir la animación al recuperar la misma venta tras recargar.
+const ANIMATED_RECEIPTS_KEY = 'nova-market-pos-animated-receipts';
+const ANIMATED_RECEIPTS_LIMIT = 50;
 
 export default function PosPage() {
   const api = useApi();
@@ -22,6 +26,8 @@ export default function PosPage() {
   const [query, setQuery] = useState('');
   const [sale, setSale] = useState(null);
   const [payment, setPayment] = useState(false);
+  const [refund, setRefund] = useState(false);
+  const [refundReason, setRefundReason] = useState('');
   const [received, setReceived] = useState('');
   const [receiptType, setReceiptType] = useState('BOLETA');
   const [client, setClient] = useState({ name: '', dni: '', ruc: '' });
@@ -38,6 +44,9 @@ export default function PosPage() {
   const [birthdayName, setBirthdayName] = useState('');
   // Celebración de fidelidad: { name, purchases, milestone }. Nunca coincide con la de cumpleaños.
   const [loyaltyCelebration, setLoyaltyCelebration] = useState(null);
+  // Animación de comprobante generado: { receipt, total, key }. Solo una vez por comprobante.
+  const [receiptPrint, setReceiptPrint] = useState(null);
+  const animatedReceiptIds = useRef(new Set());
 
   const count = (value) => new Intl.NumberFormat('es-PE').format(value);
 
@@ -56,6 +65,26 @@ export default function PosPage() {
     if (saleId != null) localStorage.removeItem(paymentKeyFor(saleId));
     setSale(null);
     setPayment(false);
+  };
+
+  // Solo se llama con un comprobante ya devuelto por la API; nunca bloquea ni altera la venta.
+  const showReceiptPrint = (receipt, total) => {
+    const receiptId = receipt?.id ?? receipt?.id_comprobante;
+    const series = receipt?.serie || receipt?.series;
+    const number = receipt?.numero || receipt?.number;
+    const key = receiptId != null ? String(receiptId) : (series && number ? `${receipt?.type || receipt?.tipo}:${series}-${number}` : '');
+    if (!key || animatedReceiptIds.current.has(key)) return;
+    animatedReceiptIds.current.add(key);
+    try {
+      const stored = JSON.parse(localStorage.getItem(ANIMATED_RECEIPTS_KEY) || '[]');
+      const animated = Array.isArray(stored) ? stored : [];
+      if (animated.includes(key)) return;
+      localStorage.setItem(ANIMATED_RECEIPTS_KEY, JSON.stringify([...animated, key].slice(-ANIMATED_RECEIPTS_LIMIT)));
+    } catch {
+      // Sin almacenamiento disponible, el registro en memoria sigue evitando repeticiones.
+    }
+    playReceiptPrintSound();
+    setReceiptPrint({ receipt, total, key });
   };
 
   const load = async () => {
@@ -94,6 +123,7 @@ export default function PosPage() {
           // Sale ID is durable; discard a stale marker left between the two localStorage writes.
           localStorage.removeItem(pendingCreationKeyFor(actorId));
           if (recovered.receipt) {
+            showReceiptPrint(recovered.receipt, recovered.total);
             clearSale(recovered.id);
             notify(`La venta ${recovered.id} ya está completada con comprobante ${recovered.receipt.serie}-${recovered.receipt.numero}.`);
           } else if (recovered.status === 'ANULADA') {
@@ -170,6 +200,21 @@ export default function PosPage() {
     catch (error) { notify(error.message, 'error'); }
   };
 
+  // Venta cobrada que no puede confirmarse (p. ej., otra venta se llevó el stock): se anula
+  // devolviendo el efectivo; el backend registra la devolución y conserva el pago original.
+  const refundSale = async (event) => {
+    event.preventDefault();
+    if (!sale || refundReason.trim().length < 3) return;
+    setBusy(true);
+    try {
+      const result = await api(`/ventas/${sale.id}/devolucion`, { method: 'POST', body: { reason: refundReason.trim() } });
+      clearSale(sale.id); setRefund(false); setRefundReason('');
+      notify(`Venta ${result.id} anulada. Devuelve ${money(result.refundedAmount)} en efectivo al cliente.`);
+      notifyDataChanged('ventas', 'caja');
+    } catch (error) { notify(error.message, 'error'); }
+    finally { setBusy(false); }
+  };
+
   const payAndConfirm = async () => {
     if (!validDocument) return;
     setBusy(true);
@@ -206,6 +251,7 @@ export default function PosPage() {
         method: 'POST', body: { saleId: current.id, type: receiptType, client: clientData },
       });
       const associatedDni = identified && identified.dni === client.dni ? identified.dni : null;
+      showReceiptPrint(receipt, current.total);
       clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false); setIdentified(null);
       const issuedType = receipt.type || receipt.tipo || receiptType;
       notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
@@ -219,6 +265,7 @@ export default function PosPage() {
         const current = await api(`/ventas/${sale.id}`);
         saveSale(current);
       if (current.receipt) {
+          showReceiptPrint(current.receipt, current.total);
           clearSale(current.id);
           setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false); setIdentified(null);
           notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);
@@ -294,7 +341,7 @@ export default function PosPage() {
       <section className="panel product-search"><label>Buscar por código o nombre<div className="input-icon"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Escanea o escribe un producto" /></div></label>
         {query && <div className="search-results">{filtered.length ? filtered.map((product) => <button key={product.id} disabled={product.status === 'AGOTADO' || busy || Boolean(recoveryError) || sale?.paid > 0} onClick={() => setItem(product, 1)}><span><strong>{product.name}</strong><small>{product.code} · Stock {product.stock}</small></span><b>{money(product.price)}</b></button>) : <p>El producto no se encuentra registrado.</p>}</div>}
       </section>
-      <section className="panel cart-panel">{sale?.status === 'EN_PROCESO' && sale.paid > 0 && <InlineMessage type="info">La venta tiene un pago aprobado y no se puede anular. Continúa la confirmación.</InlineMessage>}<div className="panel-heading"><div><h3>{sale?.status === 'PAGADA' ? 'Venta pagada' : 'Venta en curso'}</h3><p>{sale ? `Venta N.º ${sale.id}` : 'Agrega el primer producto para iniciar'}</p></div>{sale?.status === 'EN_PROCESO' && <Button variant="danger-ghost" disabled={busy || sale.paid > 0} onClick={cancel}><Trash2 />Cancelar venta</Button>}</div>
+      <section className="panel cart-panel">{sale?.status === 'EN_PROCESO' && sale.paid > 0 && <InlineMessage type="info">La venta tiene un pago aprobado. Confírmala; si no puede completarse (por ejemplo, sin stock), anúlala devolviendo el efectivo.<Button variant="small" disabled={busy} onClick={() => setRefund(true)}>Anular con devolución</Button></InlineMessage>}<div className="panel-heading"><div><h3>{sale?.status === 'PAGADA' ? 'Venta pagada' : 'Venta en curso'}</h3><p>{sale ? `Venta N.º ${sale.id}` : 'Agrega el primer producto para iniciar'}</p></div>{sale?.status === 'EN_PROCESO' && <Button variant="danger-ghost" disabled={busy || sale.paid > 0} onClick={cancel}><Trash2 />Cancelar venta</Button>}</div>
         <div className="table-scroll"><table><thead><tr><th>Producto</th><th>Código</th><th>Cantidad</th><th>P. unit.</th><th>Subtotal</th><th /></tr></thead><tbody>{sale?.items?.map((item) => {
           const product = products.find((entry) => entry.id === item.productId) || item;
           return <tr key={item.id}><td><strong>{item.nombre}</strong><small>{product.category}</small></td><td className="mono">{item.code}</td><td><div className="stepper"><button disabled={busy || sale.status !== 'EN_PROCESO' || sale.paid > 0} onClick={() => setItem(product, item.quantity - 1)}><Minus /></button><span>{item.quantity}</span><button disabled={busy || sale.status !== 'EN_PROCESO' || sale.paid > 0} onClick={() => setItem(product, item.quantity + 1)}><Plus /></button></div></td><td>{money(item.price)}</td><td><strong>{money(item.subtotal)}</strong></td><td>{sale.status === 'EN_PROCESO' && sale.paid <= 0 && <button className="icon-btn danger" disabled={busy} onClick={() => remove(item)}><Trash2 /></button>}</td></tr>;
@@ -320,8 +367,20 @@ export default function PosPage() {
       <div className="payment-result"><span>Vuelto a entregar</span><strong>{money(Math.max(0, Number(received || 0) - sale.pending))}</strong></div></>}
       <div className="modal-actions"><Button variant="secondary" onClick={() => setPayment(false)}>Cerrar</Button><Button disabled={busy || (sale.status === 'EN_PROCESO' && Number(received) < sale.pending) || !validDocument} onClick={payAndConfirm}>{sale.status === 'PAGADA' ? 'Emitir comprobante' : 'Confirmar y emitir'} {receiptType === 'FACTURA' ? 'factura' : 'boleta'}</Button></div>
     </Modal>}
+    {refund && sale && <Modal title="Anular con devolución" subtitle={`Venta N.º ${sale.id} · se devolverán ${money(sale.paid)} en efectivo`} onClose={() => setRefund(false)}>
+      <form className="form-stack" onSubmit={refundSale}>
+        <label>Motivo de la devolución<textarea required minLength={3} maxLength={150} value={refundReason} onChange={(event) => setRefundReason(event.target.value)} placeholder="Ej.: sin stock para completar la venta" /></label>
+        <div className="modal-actions"><Button variant="secondary" type="button" onClick={() => setRefund(false)}>Volver</Button><Button variant="danger" disabled={busy || refundReason.trim().length < 3}>Anular y devolver</Button></div>
+      </form>
+    </Modal>}
     <Toast {...toast} />
     {birthdayName && <BirthdayCelebration name={birthdayName} onClose={() => setBirthdayName('')} />}
     {!birthdayName && loyaltyCelebration && <LoyaltyCelebration {...loyaltyCelebration} onClose={() => setLoyaltyCelebration(null)} />}
+    {receiptPrint && <ReceiptPrintAnimation
+      key={receiptPrint.key}
+      receipt={receiptPrint.receipt}
+      total={receiptPrint.total}
+      onClose={() => setReceiptPrint(null)}
+    />}
   </div></PageState>;
 }
