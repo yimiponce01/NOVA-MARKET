@@ -101,7 +101,19 @@ try {
     "SELECT count(*)::int AS total FROM public.auditoria WHERE descripcion=$1",
     [`Producto ${productCodes[0]} creado`],
   )).rows[0].total, 1);
-  console.log('PASS: product, initial inventory, audit, and DTO persisted in PostgreSQL.');
+  // H3 (migración 013): el stock inicial queda registrado como movimiento de apertura.
+  const opening = await pool.query(`
+    SELECT tipo_movimiento,direccion,cantidad,stock_resultante,referencia
+    FROM public.movimiento_inventario WHERE id_producto=$1
+  `, [first.id]);
+  assert.deepEqual(opening.rows, [{
+    tipo_movimiento: 'INGRESO',
+    direccion: 'ENTRADA',
+    cantidad: 7,
+    stock_resultante: 7,
+    referencia: `APERTURA-${first.id}`,
+  }]);
+  console.log('PASS: product, initial inventory, opening movement, audit, and DTO persisted in PostgreSQL.');
 
   const missingCategoryCode = `${fixtureTag}-MISSING`;
   await expectValidationError(() => catalog.createProduct(createCommand(missingCategoryCode, { categoryId: 2147483647 }), actor));
@@ -186,6 +198,7 @@ try {
   try {
     await pool.query('BEGIN');
     if (productIds.length) {
+      await pool.query('DELETE FROM public.movimiento_inventario WHERE id_producto=ANY($1::int[])', [productIds]);
       await pool.query('DELETE FROM public.inventario WHERE id_producto=ANY($1::int[])', [productIds]);
       await pool.query('DELETE FROM public.producto WHERE id_producto=ANY($1::int[])', [productIds]);
     }
@@ -197,10 +210,11 @@ try {
       SELECT
         (SELECT count(*)::int FROM public.producto WHERE codigo_barra=ANY($1::text[])) AS products,
         (SELECT count(*)::int FROM public.inventario WHERE id_producto=ANY($2::int[])) AS inventory,
+        (SELECT count(*)::int FROM public.movimiento_inventario WHERE id_producto=ANY($2::int[])) AS movements,
         (SELECT count(*)::int FROM public.auditoria WHERE descripcion=ANY($3::text[])) AS audit,
         (SELECT count(*)::int FROM public.categoria WHERE id_categoria=$4) AS categories
     `, [productCodes, productIds, auditDescriptions, categoryId ?? null]);
-    assert.deepEqual(leftovers.rows[0], { products: 0, inventory: 0, audit: 0, categories: 0 });
+    assert.deepEqual(leftovers.rows[0], { products: 0, inventory: 0, movements: 0, audit: 0, categories: 0 });
     await pool.query('COMMIT');
   } catch (cleanupError) {
     await pool.query('ROLLBACK').catch(() => {});
