@@ -9,6 +9,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   sessionStorage.clear();
+  document.documentElement.dataset.theme = 'light';
   vi.restoreAllMocks();
   window.history.pushState({}, '', '/');
 });
