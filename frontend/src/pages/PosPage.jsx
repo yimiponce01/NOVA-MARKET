@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, Minus, Plus, Search, ShoppingCart, Trash2, WalletCards } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
+import ReceiptPrintAnimation, { playReceiptPrintSound } from '../components/ReceiptPrintAnimation.jsx';
 import { useAuth } from '../context/useAuth.js';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
@@ -32,6 +33,8 @@ export default function PosPage() {
   const [lookupBusy, setLookupBusy] = useState(false);
   const [customerMessage, setCustomerMessage] = useState('');
   const [birthdayName, setBirthdayName] = useState('');
+  const [receiptPrint, setReceiptPrint] = useState(null);
+  const animatedReceiptIds = useRef(new Set());
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
@@ -48,6 +51,27 @@ export default function PosPage() {
     if (saleId != null) localStorage.removeItem(paymentKeyFor(saleId));
     setSale(null);
     setPayment(false);
+  };
+
+  const showReceiptPrint = (receipt, total) => {
+    const receiptId = receipt?.id ?? receipt?.id_comprobante;
+    const series = receipt?.serie || receipt?.series;
+    const number = receipt?.numero || receipt?.number;
+    const key = receiptId != null ? String(receiptId) : (series && number ? `${receipt?.type || receipt?.tipo}:${series}-${number}` : '');
+    if (!key || animatedReceiptIds.current.has(key)) return;
+    const storageKey = `nova-market-pos-receipt-animated-${encodeURIComponent(key)}`;
+    try {
+      if (localStorage.getItem(storageKey)) {
+        animatedReceiptIds.current.add(key);
+        return;
+      }
+      localStorage.setItem(storageKey, '1');
+    } catch {
+      // The in-memory guard still prevents replay if browser storage is unavailable.
+    }
+    animatedReceiptIds.current.add(key);
+    playReceiptPrintSound();
+    setReceiptPrint({ receipt, total, key });
   };
 
   const load = async () => {
@@ -86,6 +110,7 @@ export default function PosPage() {
           // Sale ID is durable; discard a stale marker left between the two localStorage writes.
           localStorage.removeItem(pendingCreationKeyFor(actorId));
           if (recovered.receipt) {
+            showReceiptPrint(recovered.receipt, recovered.total);
             clearSale(recovered.id);
             notify(`La venta ${recovered.id} ya está completada con comprobante ${recovered.receipt.serie}-${recovered.receipt.numero}.`);
           } else if (recovered.status === 'ANULADA') {
@@ -194,9 +219,10 @@ export default function PosPage() {
       const receipt = current.receipt || await api('/comprobantes', {
         method: 'POST', body: { saleId: current.id, type: receiptType, client: clientData },
       });
+      showReceiptPrint(receipt, current.total);
       clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
       const issuedType = receipt.type || receipt.tipo || receiptType;
-      notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
+      notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} generada localmente.`);
       const catalog = await api('/productos'); setProducts(catalog);
       setRecoveryError('');
     } catch (error) {
@@ -205,7 +231,9 @@ export default function PosPage() {
         saveSale(current);
       if (current.receipt) {
           clearSale(current.id);
-          setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
+          setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
+          showReceiptPrint(current.receipt, current.total);
+          setClientConsent(false);
           notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);
           return;
         }
@@ -272,5 +300,11 @@ export default function PosPage() {
     </Modal>}
     <Toast {...toast} />
     {birthdayName && <BirthdayCelebration name={birthdayName} onClose={() => setBirthdayName('')} />}
+    {receiptPrint && <ReceiptPrintAnimation
+      key={receiptPrint.key}
+      receipt={receiptPrint.receipt}
+      total={receiptPrint.total}
+      onClose={() => setReceiptPrint(null)}
+    />}
   </div></PageState>;
 }
