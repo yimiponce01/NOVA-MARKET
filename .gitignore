@@ -9,6 +9,8 @@ backups/
 
 .env.*
 !.env.example
+# Plantillas de entorno por destino (solo marcadores): backend/.env.local.example, backend/.env.supabase.example
+!.env.*.example
 .pnpm-store/
 # Certificados SSL privados de conexión
 backend/certs/
