@@ -50,6 +50,54 @@ describe('recuperacion del POS', () => {
     expect(apiMock.mock.calls.some(([path]) => path.endsWith('/pagos'))).toBe(false);
     expect(apiMock.mock.calls.some(([path]) => path.endsWith('/confirmar'))).toBe(false);
     expect(apiMock.mock.calls.filter(([path]) => path === '/comprobantes').length).toBe(1);
+    expect(await screen.findByText('Comprobante generado', {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(screen.getByText('B001-00000009')).toBeInTheDocument();
+  });
+
+  it('espera la respuesta del comprobante y anima una sola vez aunque se recupere de nuevo', async () => {
+    localStorage.setItem('nova-market-pos-active-sale', '71');
+    let resolveReceipt;
+    let persistedReceipt = null;
+    let productLoads = 0;
+    const paidSale = draft({ status: 'PAGADA', paid: total, pending: 0 });
+    const receipt = { id_comprobante: 9, type: 'BOLETA', serie: 'B001', numero: '00000009', monto_total: total };
+    apiMock.mockImplementation(async (path, options = {}) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') {
+        productLoads += 1;
+        if (productLoads > 1) throw new Error('No se pudo actualizar el catálogo.');
+        return [];
+      }
+      if (path === '/ventas/71') return draft({ receipt: persistedReceipt });
+      if (path === '/ventas/71/pagos') return { id: 1 };
+      if (path === '/ventas/71/confirmar') return paidSale;
+      if (path === '/comprobantes' && options.method === 'POST') {
+        return new Promise((resolve) => {
+          resolveReceipt = () => {
+            persistedReceipt = receipt;
+            resolve(receipt);
+          };
+        });
+      }
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(<PosPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /cobrar ahora/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /confirmar y emitir boleta/i }));
+
+    await waitFor(() => expect(resolveReceipt).toBeTypeOf('function'));
+    const confirmationIndex = apiMock.mock.calls.findIndex(([path]) => path === '/ventas/71/confirmar');
+    const receiptIndex = apiMock.mock.calls.findIndex(([path]) => path === '/comprobantes');
+    expect(confirmationIndex).toBeGreaterThanOrEqual(0);
+    expect(receiptIndex).toBeGreaterThan(confirmationIndex);
+    expect(screen.queryByText('Comprobante generado')).not.toBeInTheDocument();
+
+    resolveReceipt();
+    expect(await screen.findByText('Comprobante generado', {}, { timeout: 2000 })).toBeInTheDocument();
+    await waitFor(() => expect(apiMock.mock.calls.filter(([path]) => path === '/ventas/71').length).toBe(3));
+    expect(screen.getAllByText('Comprobante generado')).toHaveLength(1);
+    expect(screen.getByText(/24\.90/)).toBeInTheDocument();
   });
 
   it('conserva la clave de pago tras un error y completa el proceso sin repetir pagos ni efectos', async () => {
@@ -102,9 +150,11 @@ describe('recuperacion del POS', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Confirmar y emitir boleta/ }));
     await screen.findByRole('status');
     await waitFor(() => expect(localStorage.getItem('nova-market-pos-payment-71')).toBe('00000000-0000-4000-8000-000000000071'));
+    expect(screen.queryByText('Comprobante generado')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Confirmar y emitir boleta/ }));
     await screen.findByRole('button', { name: /Emitir comprobante pendiente/ });
+    expect(screen.queryByText('Comprobante generado')).not.toBeInTheDocument();
     expect(paymentCalls).toHaveLength(1);
     expect(new Set(paymentCalls).size).toBe(1);
     expect(confirmCalls).toBe(1);
@@ -113,6 +163,8 @@ describe('recuperacion del POS', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Emitir comprobante boleta/ }));
     await waitFor(() => expect(localStorage.getItem('nova-market-pos-active-sale')).toBeNull());
     expect(localStorage.getItem('nova-market-pos-payment-71')).toBeNull();
+    expect(await screen.findByText('Comprobante generado', {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(screen.getAllByText('Comprobante generado')).toHaveLength(1);
     expect(paymentCalls).toHaveLength(1);
     expect(confirmCalls).toBe(1);
     expect(receiptCalls).toBe(2);
