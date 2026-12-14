@@ -2,12 +2,19 @@
 
 Fecha: 14 de diciembre de 2026 · Rama de trabajo: `integracion/main-estable` (`fae4a2b`, más el commit de este informe) · Base: `0ec23e1`
 
-**Estado general: integrado y verificado en local, todavía no listo para declarar `main` estable.** El código integra todas las funcionalidades y sus pruebas pasan, salvo los 4 tests de Scrall, que fallan a propósito hasta tener evidencia del contrato real. Para cerrar faltan cuatro cosas, todas con decisión o autorización pendiente:
+**Estado general: integrado y verificado en local, todavía no listo para declarar `main` estable.** El código integra todas las funcionalidades y sus pruebas pasan, salvo los 4 tests de Scrall, que fallan a propósito hasta tener evidencia del contrato real.
 
-1. Aplicar la migración 013 a la base principal (5433) y a la base de pruebas (55432).
-2. Ejecutar los 6 validadores PostgreSQL que dependen de esa base de pruebas.
-3. Verificar Supabase remoto.
-4. Hacer una revisión visual en un navegador real.
+**Actualización (tarde del 14/12):**
+- La 013 está aplicada en la base de pruebas (55432), con un respaldo verificado previo.
+- Los 6 validadores pendientes pasan: **11 de 11 validadores PostgreSQL en PASS**.
+- La 013 se **ensayó sobre una copia restaurada** de la base principal (sección 10).
+- Supabase remoto se **verificó en solo lectura** (sección 11).
+
+Para cerrar quedan cuatro cosas, todas con decisión o autorización pendiente:
+1. Aplicar la 013 a la base principal (5433).
+2. Conciliar y migrar Supabase remoto (008–013).
+3. Hacer una revisión visual en un navegador real.
+4. Resolver Scrall.
 
 Cada resultado indica si se ejecutó en esta sesión o si es histórico.
 
@@ -78,7 +85,8 @@ Todas tienen su checksum en `checksums.json`. La 013 está validada en PostgreSQ
 | `validate-loyalty-milestones` | **PASS** | |
 | `validate-sale-deletion` | **PASS** (3 de 3 tras la corrección) | Antes, 1 fallo intermitente del desmontaje. |
 | `validate-demo-analytics` | **PASS** | |
-| `validate-reports`, `validate-products`, `validate-sale-idempotency`, `validate-birthday-concurrency`, `validate-business-time` y `validate-inventory-movement.s27` | **PENDIENTE** | Usan directamente `nova_market_test`, que no tiene la 013. Aplicarla requiere autorización. |
+| `validate-reports`, `validate-sale-idempotency`, `validate-birthday-concurrency`, `validate-business-time` y `validate-inventory-movement.s27` | **PASS** (14/12, tarde) | Contra `nova_market_test` con la 013, después de la comprobación previa del destino. |
+| `validate-products` | **PASS** en el 2.º intento | 1.ª ejecución: pasaron todas las comprobaciones funcionales, pero falló la limpieza (23503). La limpieza era anterior a H3 y no borraba el movimiento de apertura. Se corrigió la prueba (commit `af91220`) y se añadió una comprobación del movimiento de apertura. Los restos de esa ejecución (fixture `S29IT-5f45e27d4b`) se identificaron y se borraron, y la base volvió a su estado de referencia. |
 | Instalación limpia | **OK** | Ver la sección 11. |
 | Revisión visual en un navegador real | **PENDIENTE** | No hay navegador disponible en esta sesión y Playwright no está en el proyecto. |
 
@@ -117,28 +125,66 @@ Verificadas con pruebas de interfaz en jsdom, no en un navegador real:
 
 **Pendiente:** recorrido visual en un navegador real, que debe incluir contraste, aspecto en móvil y sonido audible.
 
-## 10. Estado de cada base de datos (solo lectura, en esta sesión)
+## 10. Estado de cada base de datos (14/12, tarde)
 
 | Entorno | Versión | Migraciones aplicadas | Pendientes | RLS | Checksums |
 |---|---|---|---|---|---|
 | A. Supabase E2E local (`nova-market-e2e-integracion`, 17321/17322) | PG 17.12 | 001–013 (incluida la 003) | Ninguna | 28/28 tablas | Columna presente |
-| B. PostgreSQL principal (`nova-market-postgres`, 5433) | PG 16.16 | 001, 002, 004–012 (la 003 se omite, como corresponde) | **013** | 27/27 | 11 de 11 coinciden con el manifiesto |
-| C. Pruebas (`nova_market_test`, 55432) | PG 16.16 | 001, 002, 004–012 | **013** | 27/27 | Sin columna `checksum` (no se añadió, por decisión anterior) |
-| D. Supabase remoto | — | **No verificado** | — | — | — |
+| B. PostgreSQL principal (`nova-market-postgres`, 5433), solo lectura | PG 16.16 | 001, 002, 004–012 (la 003 se omite, como corresponde) | **013** (sin autorizar) | 27/27 | 11 de 11 coinciden con el manifiesto |
+| C. Pruebas (`nova_market_test`, 55432) | PG 16.16 | 001, 002, 004–**013** | Ninguna | **28/28** | Sin columna `checksum` (no se añadió, por decisión anterior; la 013 se registró sin hash) |
+| D. Supabase remoto (`ekpq…bjo`), solo lectura | PG 17.12 | Registradas 001–004; **005–007 presentes pero sin registrar** | 008–013 y conciliar 005–007 | 25/25 | Sin columna `checksum` |
 
-Impacto de la 013 en la base principal, medido en solo lectura:
-- el relleno afecta a 18.762 filas (766 INGRESO y 17.996 SALIDA_VENTA; no hay AJUSTE);
-- no hay ventas cobradas sin confirmar, así que el bloqueo nuevo del cierre no afecta al turno abierto actual;
-- no hay códigos `NM-`, de modo que no habrá choques con el SKU automático;
-- **sin la 013, el código actual falla** en las altas de productos, los movimientos de inventario, el resumen y cierre de caja y las devoluciones.
+### C. Base de pruebas: 013 aplicada
+- **Respaldo previo:** `D:\NOVA-MARKET-respaldos\2026-12-14-fase10-test\nova_market_test_pre013.dump` (SHA-256 `2b092d87…6404`). Se restauró en un PostgreSQL 16 desechable con salida 0; los conteos de las 27 tablas resultaron idénticos y también funciones, triggers y políticas.
+- **Aplicación:** primero se comprobaron el hash de la 013 contra el manifiesto y sus requisitos. Después se aplicó con el mismo bloqueo de exclusión mutua que usa el runner, en una sola transacción (`ON_ERROR_STOP`), y se registró sin hash, para no añadir la columna `checksum` sin autorización.
+- **Resultado:**
+  - 12 migraciones registradas;
+  - columnas y restricciones de dirección y saldo creadas;
+  - `devolucion_pago` con 4 FK, RLS y 0 privilegios para la API;
+  - secuencia y los 3 índices creados; 0 índices inválidos;
+  - los datos no cambiaron, salvo la fila añadida en `schema_migration`.
 
-## 11. Supabase remoto
+### B. Base principal: evidencia para decidir (sin modificarla)
+- **Respaldo:** `D:\NOVA-MARKET-respaldos\2026-12-14-fase10-principal\nova_market_pre013.dump` (588 KB, SHA-256 `a55d390e…90ba`), hecho con `pg_dump`, que solo lee.
+- **Restauración verificada** en un contenedor desechable: datos de las 27 tablas idénticos (18.762 movimientos, 5.356 ventas, 5.355 pagos…); funciones 1, triggers 1, políticas 0, índices 70, restricciones 115, RLS 27/27 y hashes 11/11, todo igual al original.
+- **Ensayo de la 013 sobre esa copia con el runner oficial:**
+  - `migrate --check` solo indicó la 013 como pendiente;
+  - la aplicación tardó 0,58 s, incluido el arranque;
+  - 766 INGRESO pasaron a ENTRADA y 17.996 SALIDA_VENTA a SALIDA, **0 sin dirección**; `stock_resultante` queda en NULL en las filas históricas, como estaba previsto;
+  - el resto de tablas, idéntico;
+  - quedan 12 migraciones con hash, 28/28 tablas con RLS, 75 índices, 126 restricciones y 0 índices inválidos.
+- **Situación actual:** no hay ventas cobradas sin confirmar, ni turnos abiertos, ni códigos `NM-`, ni sesiones activas.
+- **Diferencia anterior a la 013:** en 8 productos el stock no coincide con la suma de sus movimientos (stock cargado sin movimiento por seeds y altas anteriores a H3). La 013 no la causa ni la corrige.
+- **Restauración si hiciera falta:** detener el backend y luego `pg_restore --clean --if-exists -U nova_user -d nova_market` con ese volcado, o restaurarlo en una base nueva y cambiar a ella. El procedimiento está probado en la copia.
+- **Sin la 013, el código actual falla** en las altas de productos, los movimientos de inventario, el resumen y cierre de caja y las devoluciones.
 
-**No se ha verificado.** No me conecté ni ejecuté nada sobre él, conforme a las reglas. Por la base principal y por el historial del proyecto, lo probable es que le falten la 012 y la 013, pero **no hay evidencia**. Para verificarlo hacen falta:
-1. tu autorización y las credenciales del proyecto, que nunca se imprimen;
-2. un respaldo verificable;
-3. `pnpm migrate:check --db-target=supabase` en solo lectura;
-4. revisar RLS, triggers y la 003.
+## 11. Supabase remoto (verificado en solo lectura)
+
+**Cómo se verificó:**
+- con la credencial de `backend/.env.supabase`, por autorización expresa y sin imprimirla;
+- el script abortaba si el host no era el pooler de Supabase en el puerto 5432 de sesión, la base `postgres` y el proyecto de `SUPABASE_URL`;
+- conexión con `default_transaction_read_only=on`, `BEGIN READ ONLY`, tiempo máximo por consulta y ROLLBACK;
+- solo se leyó el catálogo y conteos agregados.
+
+El resultado se comparó con el catálogo del stack E2E local, que tiene 001–013.
+
+**Resultado:**
+- **Registro:** `schema_migration` tiene 001–004. Los objetos de la **005, 006 y 007 existen** y coinciden en nombre y tipo con la referencia (`venta_idempotencia`, `felicitacion_cumpleanos`, `cliente.fecha_nacimiento`, `usuario.auth_user_id` y sus índices), pero **no están registrados**. La 005 usa `CREATE TABLE` sin `IF NOT EXISTS`, así que **`migrate` fallaría en la 005**. Fallaría sin efectos, con ROLLBACK, pero no avanzaría: antes hay que conciliar el registro.
+- **Faltan:**
+  - 008: los privilegios `REFERENCES`, `TRIGGER` y `TRUNCATE` siguen concedidos a `anon`, `authenticated` y `service_role` en 24 de las 25 tablas, incluida `schema_migration` (solo `venta_idempotencia`, de la 005, está restringida);
+  - 009: 4 índices;
+  - 010: `lote_datos_demo` y `id_lote_demo`;
+  - 011: un índice;
+  - 012: `reconocimiento_fidelidad`;
+  - 013: completa.
+- **RLS:** activo en 25/25 tablas, sin políticas, con el trigger de eventos `ensure_rls` de Supabase, ajeno a las migraciones y compatible.
+- **Datos:** 1 INGRESO, 2 SALIDA_VENTA y 2 ventas (1 PAGADA y 1 EN_PROCESO sin pago aprobado); ningún turno abierto ni código `NM-`.
+- **Archivos del diagnóstico:**
+  - `C:\Users\ponce\AppData\Local\Temp\claude\s\285293463725\scratchpad\supabase-remote-readonly.mjs`
+  - `C:\Users\ponce\AppData\Local\Temp\claude\s\285293463725\scratchpad\supabase-remote-catalog.json`
+  - `C:\Users\ponce\AppData\Local\Temp\claude\s\285293463725\scratchpad\supabase-remote-diff.txt`
+
+  Ninguno contiene secretos.
 
 ## 12. Instalación limpia (ejecutada en esta sesión)
 
@@ -170,6 +216,9 @@ Se hizo un clon nuevo de la rama en `D:\NOVA-MARKET-instalacion-limpia`, sin nin
 ## 14. Commits locales (no se ha hecho push)
 
 ```
+(este informe actualizado) docs: resultados de la 013 en pruebas, ensayo en la principal y Supabase remoto
+af91220 test(postgres): validate-products limpia el movimiento de apertura y lo verifica
+ebb42d7 docs: informe final de recuperación e integración de NOVA MARKET
 fae4a2b docs: instalación limpia, migraciones 012–013, nuevas funciones y plantillas de entorno
 d1dd72f merge: integra origin/feature/musica-ambiental con pausa durante las celebraciones
 e6e5322 merge: integra origin/feature/celebracion-venta sin solapar animaciones ni sonidos
@@ -189,17 +238,23 @@ Los commits 4e09df1 a edb1bff agrupan el trabajo por área. Algunos archivos mez
 ## 15. Problemas pendientes
 
 1. **Scrall (H9):** 4 tests en rojo. Hace falta una respuesta real de `POST /v1/reniec/basico` con los datos personales ocultos.
-2. **Migración 013 en la base principal (5433)** y **en la base de pruebas (55432)**: necesita autorización y un respaldo previo.
-3. **6 validadores PostgreSQL** pendientes, que dependen del punto 2.
-4. **Supabase remoto:** sin verificar.
-5. **Revisión visual en un navegador real.**
-6. **`main` local** sigue en `0ec23e1`. La integración está en `integracion/main-estable`, 18 commits por delante y 0 por detrás, así que el avance sería rápido. No se ha hecho push.
+2. **Migración 013 en la base principal (5433):** necesita tu autorización. El respaldo está verificado y la 013 ya se ensayó sobre una copia (sección 10).
+3. **Supabase remoto:**
+   - conciliar el registro de 005–007, insertando en `schema_migration` las filas de objetos que ya existen, y después aplicar 008–013;
+   - antes, hacer un respaldo verificable del proyecto;
+   - todo requiere tu autorización. Sin este paso, el backend nuevo no funciona contra Supabase remoto.
+4. **Revisión visual en un navegador real.**
+5. **`main` local** sigue en `0ec23e1`. La integración está en `integracion/main-estable`, 21 commits por delante y 0 por detrás de `origin/main`. No se ha hecho push.
+6. **8 productos de la base principal** tienen un stock que no cuadra con su kárdex (anterior a la 013). Corregirlo con movimientos de apertura históricos es una decisión de negocio.
 7. Los scripts E2E D1–D5 están fuera del repositorio, en el directorio temporal de la sesión. Para que otros puedan repetirlos habría que incorporarlos a `backend/tests/e2e/`.
 8. 3 archivos de respaldo sin seguimiento (`backend/sales.routes.stash-review.txt`, `backend/src/routes/sales.routes.before-history.js` y `ntent .srcconfigenv.js -Encoding utf8`): se conservan sin commitear.
 
 ## 16. Riesgos conocidos
 
-- Desplegar el código sin aplicar la 013 rompe inventario, caja, productos y devoluciones.
+- Desplegar el código sin aplicar la 013 rompe inventario, caja, productos y devoluciones. Esto afecta a la base principal y a Supabase remoto, que además no tiene 008–012.
+- En Supabase remoto, `anon`, `authenticated` y `service_role` conservan `TRUNCATE`, `TRIGGER` y `REFERENCES` en 24 tablas hasta aplicar la 008. RLS sin políticas sigue bloqueando la lectura y escritura por la Data API.
+- `test-s27.ps1` no tiene la comprobación previa de `test.ps1`. El validador s27 sí exige el destino `127.0.0.1:55432/nova_market_test` por sí mismo.
+- El stack E2E local publica su PostgreSQL en `0.0.0.0:17322`, que es la configuración por defecto de Supabase CLI. Solo contiene datos ficticios.
 - `supabase/config.jsonc` usa los puertos 54321–54329, que en este equipo ya ocupa el stack `nova-market-auth-validation-20261211`. Ese archivo no se ha probado con `supabase start`.
 - La devolución solo admite EFECTIVO, porque no hay proveedor con reembolso.
 - `stock_resultante` queda vacío en los movimientos anteriores a la 013, y los AJUSTE anteriores quedan sin dirección.
@@ -224,4 +279,6 @@ Copy-Item .env.example .env
 corepack.cmd pnpm dev
 ```
 
-Estado de los respaldos: `respaldo/main-0ec23e1`, `respaldo/stash0` (`c55c1c9`) y `respaldo/stash1` (`31ed9b9`) están intactos, igual que `stash@{0}` y `stash@{1}`. Las copias de archivos están en `D:\NOVA-MARKET-respaldos\2026-12-14-fase2\` y el volcado E2E previo a la 013 en `D:\NOVA-MARKET-respaldos\2026-12-14-fase6-e2e\`.
+Estado de los respaldos: `respaldo/main-0ec23e1`, `respaldo/stash0` (`c55c1c9`) y `respaldo/stash1` (`31ed9b9`) están intactos, igual que `stash@{0}` y `stash@{1}`. Las copias de archivos están en `D:\NOVA-MARKET-respaldos\2026-12-14-fase2\` y el volcado E2E previo a la 013 en `D:\NOVA-MARKET-respaldos\2026-12-14-fase6-e2e\`. Los volcados previos a la 013 están en:
+- `D:\NOVA-MARKET-respaldos\2026-12-14-fase10-test\`: base de pruebas, con su `.sha256` y los conteos antes, después y tras la restauración;
+- `D:\NOVA-MARKET-respaldos\2026-12-14-fase10-principal\`: base principal, con su `.sha256` y los conteos antes, tras la restauración y tras el ensayo.
