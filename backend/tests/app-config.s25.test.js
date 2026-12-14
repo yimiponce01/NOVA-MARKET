@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { getSafeConfigSummary, loadAppConfig } from '../src/config/app-config.js';
 
 const valid = {
-  NODE_ENV: 'test', PORT: '0', DATABASE_URL: 'postgresql://user:pass@localhost/nova_test',
+  NODE_ENV: 'test',
+  PORT: '0',
+  DB_TARGET: 'supabase',
+  DATABASE_URL: 'postgresql://user:pass@localhost/nova_test',
   SUPABASE_URL: 'http://127.0.0.1:16321', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_key_1234567890',
   FEATURE_REPORT_EXPORT: 'true', PAYMENT_DRIVER: 'local-cash', PRODUCT_CODE_MIN: '1', PRODUCT_CODE_MAX: '20',
 };
@@ -41,7 +44,10 @@ test('configuración exige base y Supabase, y falla ante ambiente, tipos y rango
 });
 
 test('configuración ausente en el arranque estricto falla sin revelar secretos', () => {
-  assert.throws(() => loadAppConfig({ NODE_ENV: 'development' }), /DATABASE_URL|DB_PASSWORD/);
+  assert.throws(
+    () => loadAppConfig({ NODE_ENV: 'development' }),
+    /DB_TARGET|DATABASE_URL|DB_PASSWORD/,
+  );
   const config = loadAppConfig({ ...valid, DATABASE_URL: 'postgresql://secret-user:secret-password@localhost/db', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_secretvalue_1234567890' });
   const summary = JSON.stringify(getSafeConfigSummary(config));
   assert.doesNotMatch(summary, /secret-user|secret-password|secretvalue|postgresql:\/\//);

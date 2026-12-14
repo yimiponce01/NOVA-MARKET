@@ -1,43 +1,49 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertRuntimeEnv } from '../src/config/env.js';
-import { closePool, query, transaction } from '../src/config/database.js';
+import { closePool, getPool } from '../src/config/database.js';
+import { runMigrations } from './migration-runner.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const directory = path.join(root, 'database/migrations');
+const mode = process.argv.includes('--check') ? 'check' : 'apply';
 
 async function main() {
-  assertRuntimeEnv();
-  await query(`CREATE TABLE IF NOT EXISTS schema_migration (
-    nombre VARCHAR(160) PRIMARY KEY,
-    aplicado_en TIMESTAMP NOT NULL DEFAULT NOW()
-  )`);
-  const directory = path.join(root, 'database/migrations');
-  for (const name of (await fs.readdir(directory)).filter((file) => file.endsWith('.sql')).sort()) {
-    const exists = await query('SELECT 1 FROM schema_migration WHERE nombre = $1', [name]);
-    if (exists.rowCount) continue;
-    if (name === '003_supabase_auth.sql') {
-      const auth = await query(
-        "SELECT to_regclass('auth.users') IS NOT NULL AS disponible"
-      );
-
-      if (!auth.rows[0].disponible) {
-        // PostgreSQL local (Docker): no hay esquema auth. La parte local de 003
-        // (columna auth_user_id + índice) la aplica 007_local_auth_profile_link.sql.
-        console.log('Omitida: 003_supabase_auth.sql (sin esquema auth de Supabase; el vínculo local lo aplica 007)');
-        continue;
-      }
-    }
-    const sql = await fs.readFile(path.join(directory, name), 'utf8');
-    await transaction(async (client) => {
-      await client.query(sql);
-      await client.query('INSERT INTO schema_migration(nombre) VALUES ($1)', [name]);
+  const config = assertRuntimeEnv();
+  if (config.dbTarget === 'supabase' && config.dbPort === 6543) {
+    // El pooler en modo transacción no conserva el bloqueo de sesión.
+    throw new Error('El migrador requiere una conexión de sesión: usa el puerto 5432 del pooler de Supabase o la conexión directa.');
+  }
+  const client = await getPool().connect();
+  let broken;
+  try {
+    const result = await runMigrations({
+      client,
+      directory,
+      mode,
+      lockTimeoutMs: Number(process.env.MIGRATION_LOCK_TIMEOUT_MS) || 60_000,
     });
-    console.log(`Aplicada: ${name}`);
+    if (mode === 'check') {
+      console.log(JSON.stringify({
+        destino: config.dbTarget,
+        pendientes: result.pending,
+        omitidas: result.skipped,
+        sinHashRegistrado: result.backfilled,
+        columnaChecksum: result.hasChecksum,
+      }, null, 2));
+    } else if (!result.applied.length) {
+      console.log('Sin migraciones pendientes.');
+    }
+    if (result.backfilled.length && mode === 'apply') console.log(`Hash de referencia registrado: ${result.backfilled.join(', ')}`);
+  } catch (error) {
+    if (!error.code || /^(08|57P)/.test(error.code)) broken = error;
+    throw error;
+  } finally {
+    client.release(broken);
   }
 }
 
 main().finally(closePool).catch((error) => {
-  console.error(error);
+  console.error(error.code === 'MIGRATION_LOCKED' || error.code?.startsWith?.('MIGRATION_') ? error.message : error);
   process.exitCode = 1;
 });

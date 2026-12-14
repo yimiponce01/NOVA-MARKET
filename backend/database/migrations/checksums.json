@@ -1,0 +1,14 @@
+{
+  "001_initial_schema.sql": "94b17548dc32bbf78b3fab29f05b29132e096a9d0310f5e9245cd956b69349ec",
+  "002_support_functions.sql": "94cea2f283f8682593721f688daa75fd0250b4cdf61dd6ae21c8c90889e44f3a",
+  "003_supabase_auth.sql": "2c2d275a6ec225c26efc33c41bed88e52b28c4039387d7ef64ed68309cca0ba5",
+  "004_sales_payment_idempotency.sql": "83a85cbc685ea27204cfeafc445335e2829c193c850b94ced3d14b59b53003d1",
+  "005_sale_creation_idempotency.sql": "377a6896fefd8022badf8c12c9607d87d96dd7a25f54fb0c88e5624eb1e748b2",
+  "006_customer_birthdays.sql": "0beb5d45bc0e2ed2e1faf8fd1b53d9fcc2a32f03501b24be0e8a0c471228cffe",
+  "007_local_auth_profile_link.sql": "97bbbd739b9308b9d0b40bb0136dfe1369136212612ceb0258daaaf274c4e19b",
+  "008_api_privileges_hardening.sql": "1747bd0a424bb534dab5a0e61a0562bd72ff133861129adb44f2a020ae04055e",
+  "009_performance_indexes.sql": "b530a4d94f37d93c6b90207061557e9107f0c6a38783afd1bd5a811e1f0f6b8b",
+  "010_demo_data_batches.sql": "f29b7f4416f923992a2336556a8920c26223a8b720614d3f3850d38830c06343",
+  "011_customer_loyalty_index.sql": "f18285a442e4f42ba7bd3fba72010c480c18d257245b303cf3c424e8e0cfb271",
+  "012_customer_loyalty_milestones.sql": "ba04f6ed6709dd2667a7406d9009b55512cbf1c1c20ef79c47f59aa8954591d6"
+}

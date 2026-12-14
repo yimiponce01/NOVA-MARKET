@@ -46,8 +46,9 @@ app.use('/api', catalogRoutes);
 app.use('/api/inventario', inventoryRoutes);
 app.use('/api/caja', cashRoutes);
 app.use('/api/ventas', sales);
-app.use('/api/clientes', rateLimit({
-  windowMs: 15 * 60 * 1000,
+// El límite aplica a la identificación por DNI (consultas externas), no a la gestión de clientes.
+app.use('/api/clientes/identificar', rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
   limit: 30,
   standardHeaders: true,
   legacyHeaders: false,

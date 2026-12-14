@@ -10,3 +10,5 @@ backups/
 .env.*
 !.env.example
 .pnpm-store/
+# Certificados SSL privados de conexión
+backend/certs/
