@@ -29,12 +29,13 @@ async function applyMigrations() {
   )`);
 
   // This isolated PostgreSQL service does not run Supabase Auth, so migration 003
-  // is intentionally excluded. Migrations 004 and 005 are used by the isolated integration tests.
+  // is intentionally excluded. The other migrations run against this disposable test database.
   const files = [
     '001_initial_schema.sql',
     '002_support_functions.sql',
     '004_sales_payment_idempotency.sql',
     '005_sale_creation_idempotency.sql',
+    '006_customer_birthdays.sql',
   ];
   for (const name of files) {
     const exists = await pool.query('SELECT 1 FROM schema_migration WHERE nombre=$1', [name]);

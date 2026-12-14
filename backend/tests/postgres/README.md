@@ -11,7 +11,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 ./stop.ps1
 ```
 
-El arnés comprueba conexión loopback, puerto, base y usuario antes de ejecutar. `validate-reports.mjs` aplica a esta instancia aislada 001, 002 y 004 si faltan; se omite deliberadamente 003 porque requiere `auth.users`. Esta base no representa la instalación completa ni valida login.
+El arnés comprueba conexión loopback, puerto, base y usuario antes de ejecutar. validate-reports.mjs aplica las migraciones compatibles 001, 002, 004, 005 y 006 si faltan; la 003 se omite porque requiere auth.users. validate-birthday-concurrency.mjs prueba en PostgreSQL real la unicidad de felicitaciones con dos solicitudes simultaneas. Esta base no representa la instalacion completa ni valida login.
 
 `validate-reports.mjs` prueba estrategias y reportes con fixtures transaccionales que se revierten. `validate-products.mjs` usa las funciones reales de servicio/repositorio contra PostgreSQL: creación e inventario inicial, categoría inválida, actualización, distinción omitido/null, restricciones reales de nulabilidad y rollback al chocar con código duplicado. Los fixtures de catálogo se eliminan en un bloque controlado al finalizar; únicamente se borran filas con códigos/categoría generados para esa ejecución. Ninguna prueba se conecta a la base de demostración o producción.
 

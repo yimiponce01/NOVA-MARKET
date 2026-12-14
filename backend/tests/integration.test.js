@@ -1,7 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { newDb } from 'pg-mem';
+import { DataType, newDb } from 'pg-mem';
 import request from 'supertest';
 
 let app;
@@ -20,10 +20,19 @@ before(async () => {
   process.env.SUPABASE_URL = 'https://test.supabase.co';
   process.env.SUPABASE_ANON_KEY = 'sb_publishable_test_key_1234567890';
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key';
+  process.env.SCRALL_API_KEY = 'fake-scrall-test-key';
   process.env.CORS_ORIGINS = 'http://localhost:5173';
   process.env.PAYMENT_GATEWAY_ENABLED = 'true';
   process.env.SUNAT_ENABLED = 'true';
   const memory = newDb({ autoCreateForeignKeyIndices: true });
+  // pg-mem no implementa to_char(date, text); PostgreSQL 16 lo valida en tests/postgres.
+  memory.public.registerFunction({
+    name: 'to_char', args: [DataType.date, DataType.text], returns: DataType.text,
+    implementation: (value, format) => {
+      if (format !== 'YYYY-MM-DD') throw new Error('to_char emulado solo admite YYYY-MM-DD');
+      return value == null ? null : new Date(value).toISOString().slice(0, 10);
+    },
+  });
   const adapter = memory.adapters.createPg();
   pool = new adapter.Pool();
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
@@ -35,6 +44,7 @@ before(async () => {
     .split('ALTER TABLE public.venta_idempotencia ENABLE ROW LEVEL SECURITY;')[0]
     .replace('CHECK (char_length(huella) = 64)', 'CHECK (huella IS NOT NULL)');
   await pool.query(emulatedSaleMigration);
+  await pool.query(await fs.readFile(new URL('../database/migrations/006_customer_birthdays.sql', import.meta.url), 'utf8'));
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
@@ -66,7 +76,8 @@ before(async () => {
     }
     if (String(url).endsWith('/auth/v1/admin/users') && options.method === 'POST') {
       const body = JSON.parse(options.body); const id = `10000000-0000-4000-8000-${String(Date.now()).slice(-12)}`;
-      await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash,estado,auth_user_id)
+      // Correos "sin-trigger": PostgreSQL local sin trigger en auth.users (no se crea perfil aquí).
+      if (!body.email.includes('sin-trigger')) await pool.query(`INSERT INTO usuario(id_rol,nombre,apellido,correo,usuario,contrasena_hash,estado,auth_user_id)
         VALUES ($1,$2,$3,$4,$5,'SUPABASE_AUTH_ONLY','ACTIVO',$6)`, [workerRole.rows[0].id_rol,body.user_metadata.nombre,body.user_metadata.apellido,body.email,`wrk_${String(Date.now()).slice(-8)}`,id]);
       authIdentities.set(`valid-created-${id}`, { id, email: body.email });
       return new Response(JSON.stringify({ id, email: body.email }), { status: 200 });
@@ -325,6 +336,16 @@ test('alta administrativa crea usuario en Auth y persiste su perfil vinculado', 
   const profile = await pool.query('SELECT auth_user_id,id_rol FROM usuario WHERE usuario=$1', ['alta-prueba']);
   assert.ok(profile.rows[0].auth_user_id);
   assert.equal(profile.rows[0].id_rol, 2);
+});
+
+test('alta administrativa sin trigger de auth.users (PostgreSQL local) crea el perfil vinculado desde el backend', async () => {
+  const created = await request(app).post('/api/usuarios').set(auth(tokens.admin)).send({
+    roleId: 2, name: 'Cajera', surname: 'Docker', email: 'sin-trigger@example.test', username: 'cajera-docker', password: 'StrongTest123!',
+  });
+  assert.equal(created.status, 201);
+  const profile = (await pool.query('SELECT auth_user_id, id_rol, correo, contrasena_hash, estado FROM usuario WHERE usuario=$1', ['cajera-docker'])).rows[0];
+  assert.ok(profile.auth_user_id);
+  assert.deepEqual([profile.id_rol, profile.correo, profile.contrasena_hash, profile.estado], [2, 'sin-trigger@example.test', 'SUPABASE_AUTH_ONLY', 'ACTIVO']);
 });
 
 test('categorías y productos se crean, relacionan, consultan y actualizan con permisos', async () => {
@@ -811,4 +832,113 @@ test('fallo de almacenamiento de clave devuelve error genérico sin exponer SQL 
   assert.equal(response.body.message, 'Error interno del servidor.');
   assert.equal(JSON.stringify(response.body).includes('TEST_SIMULATED_FAILURE'), false);
   assert.equal(JSON.stringify(response.body).includes('venta_idempotencia'), false);
+});
+
+test('identificación de clientes valida DNI y autorización de rol, guarda consentimiento y maneja Scrall degradado', async () => {
+  const { scrallRateLimiter } = await import('../src/services/scrall.service.js');
+  scrallRateLimiter.reset();
+  const invalid = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '123', consent: true });
+  assert.equal(invalid.status, 422);
+  const forbidden = await request(app).post('/api/clientes/identificar').set(auth(tokens.worker)).send({ dni: '12345678', consent: true });
+  assert.equal(forbidden.status, 403);
+
+  const originalFetch = globalThis.fetch;
+  let scrallCalls = 0;
+  try {
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).endsWith('/auth/v1/user')) return originalFetch(url, options);
+      scrallCalls += 1;
+      return new Response(JSON.stringify({ message: 'found data', result: {
+        nuDni: '12345678',
+      } }), { status: 200 });
+    };
+    const noConsent = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '12345678', consent: false });
+    assert.deepEqual(noConsent.body.data, { status: 'CONSENT_REQUIRED', message: noConsent.body.data.message, birthday: false, celebrated: false });
+    assert.equal(scrallCalls, 0);
+    const incomplete = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '12345678', consent: true });
+    assert.equal(incomplete.status, 200);
+    assert.deepEqual([incomplete.body.data.status, incomplete.body.data.birthday, incomplete.body.data.celebrated], ['SCRALL_INCOMPLETE', false, false]);
+    assert.equal(scrallCalls, 1);
+    scrallRateLimiter.reset();
+
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).endsWith('/auth/v1/user')) return originalFetch(url, options);
+      throw new Error('simulated Scrall unavailability');
+    };
+    const unavailable = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '87654321', consent: true });
+    assert.equal(unavailable.body.data.status, 'SCRALL_UNAVAILABLE');
+    assert.equal((await pool.query('SELECT 1 FROM cliente WHERE dni=$1', ['87654321'])).rowCount, 0);
+    scrallRateLimiter.reset();
+
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).endsWith('/auth/v1/user')) return originalFetch(url, options);
+      return new Response(JSON.stringify({ message: 'unauthorized' }), { status: 401 });
+    };
+    const unauthorized = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '87654321', consent: true });
+    assert.equal(unauthorized.status, 200, 'un 401 de Scrall no cierra la sesión del cajero');
+    assert.equal(unauthorized.body.data.status, 'SCRALL_HTTP_ERROR');
+  } finally { globalThis.fetch = originalFetch; scrallRateLimiter.reset(); }
+});
+
+test('cliente local con fecha de nacimiento se felicita una sola vez sin consultar Scrall; otro cliente sí usa Scrall', async () => {
+  const { localDateInLima } = await import('../src/services/birthday.service.js');
+  const { scrallRateLimiter } = await import('../src/services/scrall.service.js');
+  scrallRateLimiter.reset();
+  const today = localDateInLima(new Date());
+  const birthDate = `1995-${today.slice(5)}`;
+  const local = (await pool.query(`INSERT INTO cliente(nombre,apellido,dni,fecha_nacimiento,tipo_cliente)
+    VALUES ('Local','Cumpleañera','44556677',$1,'NATURAL') RETURNING id_cliente`, [birthDate])).rows[0].id_cliente;
+
+  const originalFetch = globalThis.fetch;
+  const scrallBodies = [];
+  try {
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).endsWith('/auth/v1/user')) return originalFetch(url, options);
+      const { dni } = JSON.parse(options.body);
+      scrallBodies.push(dni);
+      return new Response(JSON.stringify({ message: 'found data', result: {
+        nuDni: dni, preNombres: 'JOHN', apePaterno: 'SMITH', apeMaterno: '', feNacimiento: '1980-01-02',
+      } }), { status: 200 });
+    };
+    const first = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '44556677' });
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body.data, {
+      status: 'IDENTIFIED', customer: { id: local, name: 'Local Cumpleañera', dni: '44556677' }, birthday: true, celebrated: true,
+    });
+    const second = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '44556677', consent: true });
+    assert.equal(second.body.data.birthday, true);
+    // pg-mem devuelve rowCount=1 en ON CONFLICT DO NOTHING; celebrated=false en la
+    // repetición se valida contra PostgreSQL 16 (tests/postgres/validate-birthday-concurrency.mjs).
+    // Aquí se verifica que la restricción UNIQUE no deja duplicar el registro.
+    assert.equal(scrallBodies.length, 0, 'el cliente local nunca llega a Scrall');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM felicitacion_cumpleanos WHERE id_cliente=$1', [local])).rows[0].n, 1);
+
+    const other = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '33221100', consent: true });
+    assert.deepEqual([other.body.data.status, other.body.data.customer.name, other.body.data.birthday], ['IDENTIFIED', 'JOHN SMITH', false]);
+    assert.deepEqual(scrallBodies, ['33221100']);
+    const stored = (await pool.query('SELECT nombre, apellido, datos_verificados FROM cliente WHERE dni=$1', ['33221100'])).rows[0];
+    assert.deepEqual(stored, { nombre: 'JOHN', apellido: 'SMITH', datos_verificados: true });
+
+    // Existente sin fecha: Scrall completa la fecha sin sobrescribir el nombre local.
+    await pool.query(`INSERT INTO cliente(nombre,apellido,dni,tipo_cliente) VALUES ('Nombre Caja','Apellido Caja','22113300','NATURAL')`);
+    const filled = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '22113300', consent: true });
+    assert.equal(filled.body.data.customer.name, 'Nombre Caja Apellido Caja');
+    const filledRow = (await pool.query('SELECT nombre, apellido, fecha_nacimiento FROM cliente WHERE dni=$1', ['22113300'])).rows[0];
+    assert.deepEqual([filledRow.nombre, filledRow.apellido, new Date(filledRow.fecha_nacimiento).toISOString().slice(0, 10)], ['Nombre Caja', 'Apellido Caja', '1980-01-02']);
+  } finally { globalThis.fetch = originalFetch; scrallRateLimiter.reset(); }
+});
+
+test('venta y comprobante continúan sin registrar datos del cliente cuando no autorizó el almacenamiento', async () => {
+  const sale = await createDraftSale();
+  const item = await request(app).post(`/api/ventas/${sale.id}/items`).set(auth(tokens.cashier)).send({ productId: ids.rice, quantity: 1 });
+  assert.equal(item.status, 200);
+  await request(app).post(`/api/ventas/${sale.id}/pagos`).set(auth(tokens.cashier))
+    .set('Idempotency-Key', '00000000-0000-4000-8000-000000000091')
+    .send({ method: 'EFECTIVO', amount: item.body.data.total, receivedAmount: item.body.data.total }).expect(201);
+  await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier)).expect(200);
+  const receipt = await request(app).post('/api/comprobantes').set(auth(tokens.cashier)).send({
+    saleId: sale.id, type: 'BOLETA', client: { name: 'Cliente Ficticio', dni: '66554433' },
+  });
+  assert.equal(receipt.status, 201);
+  assert.equal((await pool.query('SELECT 1 FROM cliente WHERE dni=$1', ['66554433'])).rowCount, 0);
 });

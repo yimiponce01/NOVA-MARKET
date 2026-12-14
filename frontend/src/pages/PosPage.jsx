@@ -4,6 +4,7 @@ import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../compon
 import { useAuth } from '../context/useAuth.js';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
+import BirthdayCelebration from '../components/BirthdayCelebration.jsx';
 
 const ACTIVE_SALE_KEY = 'nova-market-pos-active-sale';
 const PENDING_CREATION_KEY = 'nova-market-pos-pending-creation';
@@ -22,9 +23,15 @@ export default function PosPage() {
   const [received, setReceived] = useState('');
   const [receiptType, setReceiptType] = useState('BOLETA');
   const [client, setClient] = useState({ name: '', dni: '', ruc: '' });
+  const [clientConsent, setClientConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
   const [toast, setToast] = useState({ message: '', type: 'success' });
+  const [lookupDni, setLookupDni] = useState('');
+  const [lookupConsent, setLookupConsent] = useState(false);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [customerMessage, setCustomerMessage] = useState('');
+  const [birthdayName, setBirthdayName] = useState('');
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
@@ -182,12 +189,12 @@ export default function PosPage() {
       }
       if (current.status !== 'PAGADA') throw new Error('La venta no quedó confirmada. Consulta su estado antes de continuar.');
       const clientData = hasClient
-        ? { name: client.name.trim(), ...(receiptType === 'FACTURA' ? { ruc: client.ruc } : client.dni ? { dni: client.dni } : {}) }
+        ? { name: client.name.trim(), consent: clientConsent, ...(receiptType === 'FACTURA' ? { ruc: client.ruc } : client.dni ? { dni: client.dni } : {}) }
         : null;
       const receipt = current.receipt || await api('/comprobantes', {
         method: 'POST', body: { saleId: current.id, type: receiptType, client: clientData },
       });
-      clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
+      clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
       const issuedType = receipt.type || receipt.tipo || receiptType;
       notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
       const catalog = await api('/productos'); setProducts(catalog);
@@ -198,7 +205,7 @@ export default function PosPage() {
         saveSale(current);
       if (current.receipt) {
           clearSale(current.id);
-          setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' });
+          setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
           notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);
           return;
         }
@@ -209,6 +216,25 @@ export default function PosPage() {
       notify(error.message, 'error');
     }
     finally { setBusy(false); }
+  };
+
+  const identifyCustomer = async () => {
+    if (!/^\d{8}$/.test(lookupDni)) { setCustomerMessage('Ingresa un DNI válido de 8 dígitos.'); return; }
+    setLookupBusy(true); setCustomerMessage('');
+    try {
+      const result = await api('/clientes/identificar', { method: 'POST', body: { dni: lookupDni, consent: lookupConsent } });
+      if (result.customer) {
+        setClient((current) => ({ ...current, name: result.customer.name, dni: result.customer.dni }));
+        setClientConsent(true);
+        setLookupConsent(false);
+        // birthday: hoy cumple años. celebrated: esta consulta registró la felicitación del día.
+        // La animación solo se muestra una vez por cliente y día.
+        const birthdayNote = result.birthday && !result.celebrated && !result.greetingError ? ' ¡Hoy es su cumpleaños! Ya fue felicitado hoy.' : '';
+        setCustomerMessage(`Cliente identificado: ${result.customer.name}.${birthdayNote}${result.message ? ` ${result.message}` : ''}`);
+        if (result.birthday && result.celebrated) setBirthdayName(result.customer.name);
+      } else setCustomerMessage(result.message || 'No fue posible identificar al cliente. Puedes continuar la venta.');
+    } catch (error) { setCustomerMessage(`${error.message} Puedes continuar la venta.`); }
+    finally { setLookupBusy(false); }
   };
 
   return <PageState loading={cash.loading} error={cash.error} onRetry={load}><div className="pos-layout">
@@ -226,13 +252,14 @@ export default function PosPage() {
         {!sale?.items?.length && <div className="empty-state"><ShoppingCart /><h3>La venta está vacía</h3><p>Busca un producto para comenzar.</p></div>}
       </section>
     </section>
-    <aside className="pos-summary"><section className="panel total-card"><div className="panel-heading"><div><h3>Resumen de venta</h3><p>IGV configurado: 18%</p></div>{sale && <Badge tone="info">V-{sale.id}</Badge>}</div><dl><div><dt>Ítems</dt><dd>{sale?.items?.reduce((sum, item) => sum + item.quantity, 0) || 0}</dd></div><div><dt>Op. gravada</dt><dd>{money(sale?.taxable)}</dd></div><div><dt>IGV</dt><dd>{money(sale?.tax)}</dd></div></dl><div className="grand-total"><span>{sale?.status === 'PAGADA' ? 'Total pagado' : 'Total a cobrar'}</span><strong>{money(sale?.total)}</strong></div>{sale?.status === 'EN_PROCESO' && <Button className="btn-full btn-large" disabled={!sale.items?.length || (!cash.data && sale.paid <= 0) || busy} onClick={() => { setReceived(String(sale.pending.toFixed(2))); setPayment(true); }}><WalletCards />{sale.paid > 0 ? 'Continuar pago' : 'Cobrar ahora'}</Button>}{sale?.status === 'PAGADA' && !sale.receipt && <Button className="btn-full btn-large" disabled={busy} onClick={() => setPayment(true)}>Emitir comprobante pendiente</Button>}{sale?.status === 'PAGADA' && sale.receipt && <InlineMessage type="success">Comprobante {sale.receipt.serie}-{sale.receipt.numero} emitido.</InlineMessage>}
+    <aside className="pos-summary"><section className="panel customer-panel"><h3>Cliente y cumpleaños</h3><p>Identifica al cliente sin cambiar el total ni confirmar la venta.</p><label>DNI del cliente<input inputMode="numeric" value={lookupDni} maxLength={8} onChange={(event) => setLookupDni(event.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="8 dígitos" /></label><label className="consent-check"><input type="checkbox" checked={lookupConsent} onChange={(event) => setLookupConsent(event.target.checked)} /><span>Autorizo consultar el DNI en Scrall y guardar nombre y fecha de nacimiento para identificar al cliente y celebrar su cumpleaños.</span></label><Button variant="secondary" disabled={lookupBusy || lookupDni.length !== 8} onClick={identifyCustomer}>{lookupBusy ? 'Consultando…' : 'Consultar cliente'}</Button>{customerMessage && <InlineMessage type="info">{customerMessage}</InlineMessage>}</section><section className="panel total-card"><div className="panel-heading"><div><h3>Resumen de venta</h3><p>IGV configurado: 18%</p></div>{sale && <Badge tone="info">V-{sale.id}</Badge>}</div><dl><div><dt>Ítems</dt><dd>{sale?.items?.reduce((sum, item) => sum + item.quantity, 0) || 0}</dd></div><div><dt>Op. gravada</dt><dd>{money(sale?.taxable)}</dd></div><div><dt>IGV</dt><dd>{money(sale?.tax)}</dd></div></dl><div className="grand-total"><span>{sale?.status === 'PAGADA' ? 'Total pagado' : 'Total a cobrar'}</span><strong>{money(sale?.total)}</strong></div>{sale?.status === 'EN_PROCESO' && <Button className="btn-full btn-large" disabled={!sale.items?.length || (!cash.data && sale.paid <= 0) || busy} onClick={() => { setReceived(String(sale.pending.toFixed(2))); setPayment(true); }}><WalletCards />{sale.paid > 0 ? 'Continuar pago' : 'Cobrar ahora'}</Button>}{sale?.status === 'PAGADA' && !sale.receipt && <Button className="btn-full btn-large" disabled={busy} onClick={() => setPayment(true)}>Emitir comprobante pendiente</Button>}{sale?.status === 'PAGADA' && sale.receipt && <InlineMessage type="success">Comprobante {sale.receipt.serie}-{sale.receipt.numero} emitido.</InlineMessage>}
       <InlineMessage type="info">Tarjeta, Yape y Plin permanecen deshabilitados hasta configurar una integración financiera real.</InlineMessage></section></aside>
     {payment && sale && <Modal title={sale.status === 'PAGADA' ? 'Emitir comprobante pendiente' : 'Procesar pago'} subtitle={`Venta N.º ${sale.id}`} onClose={() => setPayment(false)}>
       {sale.status === 'EN_PROCESO' && <><div className="payment-total"><span>Saldo pendiente</span><strong>{money(sale.pending)}</strong></div>
       <div className="method-grid"><button className="selected"><span>EFECTIVO</span><Check /></button><button disabled>TARJETA</button><button disabled>YAPE</button><button disabled>PLIN</button></div></>}
       <label>Tipo de comprobante<select value={receiptType} onChange={(event) => setReceiptType(event.target.value)}><option value="BOLETA">Boleta</option><option value="FACTURA">Factura</option></select></label>
       <label>{receiptType === 'FACTURA' ? 'Razón social' : 'Nombre del cliente (opcional)'}<input value={client.name} onChange={(event) => setClient({ ...client, name: event.target.value })} maxLength={100} /></label>
+      {client.name.trim() && <label className="consent-check"><input type="checkbox" checked={clientConsent} onChange={(event) => setClientConsent(event.target.checked)} /><span>Autorizo guardar estos datos del cliente en NOVA MARKET.</span></label>}
       {receiptType === 'FACTURA'
         ? <label>RUC (11 dígitos)<input inputMode="numeric" value={client.ruc} onChange={(event) => setClient({ ...client, ruc: event.target.value.replace(/\D/g, '').slice(0, 11) })} /></label>
         : <label>DNI (opcional, 8 dígitos)<input inputMode="numeric" value={client.dni} onChange={(event) => setClient({ ...client, dni: event.target.value.replace(/\D/g, '').slice(0, 8) })} /></label>}
@@ -244,5 +271,6 @@ export default function PosPage() {
       <div className="modal-actions"><Button variant="secondary" onClick={() => setPayment(false)}>Cerrar</Button><Button disabled={busy || (sale.status === 'EN_PROCESO' && Number(received) < sale.pending) || !validDocument} onClick={payAndConfirm}>{sale.status === 'PAGADA' ? 'Emitir comprobante' : 'Confirmar y emitir'} {receiptType === 'FACTURA' ? 'factura' : 'boleta'}</Button></div>
     </Modal>}
     <Toast {...toast} />
+    {birthdayName && <BirthdayCelebration name={birthdayName} onClose={() => setBirthdayName('')} />}
   </div></PageState>;
 }

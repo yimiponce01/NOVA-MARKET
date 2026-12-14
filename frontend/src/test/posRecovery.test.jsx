@@ -173,4 +173,22 @@ describe('recuperacion del POS', () => {
     expect(apiMock.mock.calls.some(([path]) => path === '/ventas')).toBe(false);
     expect(localStorage.getItem(previousUserKey)).not.toBeNull();
   });
+
+  it('muestra la celebración solo cuando la API confirma y registra el cumpleaños', async () => {
+    apiMock.mockImplementation(async (path, options = {}) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [];
+      if (path === '/clientes/identificar') return {
+        status: 'IDENTIFIED', customer: { id: 9, name: 'Ana Pérez', dni: '12345678' }, birthday: true, celebrated: true,
+      };
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+    render(<PosPage />);
+    await screen.findByText(/Buscar por código o nombre/i);
+    fireEvent.change(screen.getByLabelText('DNI del cliente'), { target: { value: '12345678' } });
+    fireEvent.click(screen.getByLabelText(/Autorizo consultar el DNI en Scrall/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar cliente' }));
+    expect(await screen.findByRole('heading', { name: '¡FELIZ CUMPLEAÑOS!' })).toBeInTheDocument();
+    expect(apiMock.mock.calls.some(([path]) => path === '/ventas' || path.endsWith('/confirmar'))).toBe(false);
+  });
 });

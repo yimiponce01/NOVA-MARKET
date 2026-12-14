@@ -13,6 +13,7 @@ import { sales, receipts } from './routes/sales.routes.js';
 import { suppliers, orders } from './routes/procurement.routes.js';
 import { users, admin } from './routes/admin.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
+import customerRoutes from './routes/customer.routes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { notFound } from './middlewares/notFound.js';
 import { env } from './config/env.js';
@@ -45,6 +46,14 @@ app.use('/api', catalogRoutes);
 app.use('/api/inventario', inventoryRoutes);
 app.use('/api/caja', cashRoutes);
 app.use('/api/ventas', sales);
+app.use('/api/clientes', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, code: 'CUSTOMER_RATE_LIMIT', message: 'Se alcanzó el límite temporal de identificaciones. Puedes continuar la venta y volver a intentarlo más tarde.' },
+}));
+app.use('/api/clientes', customerRoutes);
 app.use('/api/comprobantes', receipts);
 app.use('/api/proveedores', suppliers);
 app.use('/api/ordenes-compra', orders);

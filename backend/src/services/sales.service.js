@@ -232,8 +232,9 @@ async function resolveClient(db, type, client) {
   if (!document) return null;
   const existing = await db.query(`SELECT id_cliente FROM cliente WHERE ${field}=$1`, [document]);
   if (existing.rowCount) return existing.rows[0].id_cliente;
-  const result = await db.query(`INSERT INTO cliente(nombre,apellido,dni,ruc,direccion,correo,tipo_cliente)
-    VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id_cliente`,
+  if (client.consent !== true) return null;
+  const result = await db.query(`INSERT INTO cliente(nombre,apellido,dni,ruc,direccion,correo,tipo_cliente,consentimiento_datos_en)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,now()) RETURNING id_cliente`,
   [client.name, client.surname || null, client.dni || null, client.ruc || null, client.address || null, client.email || null, type === 'FACTURA' ? 'JURIDICO' : 'NATURAL']);
   return result.rows[0].id_cliente;
 }

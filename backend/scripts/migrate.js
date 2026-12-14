@@ -16,6 +16,18 @@ async function main() {
   for (const name of (await fs.readdir(directory)).filter((file) => file.endsWith('.sql')).sort()) {
     const exists = await query('SELECT 1 FROM schema_migration WHERE nombre = $1', [name]);
     if (exists.rowCount) continue;
+    if (name === '003_supabase_auth.sql') {
+      const auth = await query(
+        "SELECT to_regclass('auth.users') IS NOT NULL AS disponible"
+      );
+
+      if (!auth.rows[0].disponible) {
+        // PostgreSQL local (Docker): no hay esquema auth. La parte local de 003
+        // (columna auth_user_id + índice) la aplica 007_local_auth_profile_link.sql.
+        console.log('Omitida: 003_supabase_auth.sql (sin esquema auth de Supabase; el vínculo local lo aplica 007)');
+        continue;
+      }
+    }
     const sql = await fs.readFile(path.join(directory, name), 'utf8');
     await transaction(async (client) => {
       await client.query(sql);

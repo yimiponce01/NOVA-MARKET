@@ -60,11 +60,21 @@ export async function createUser(input, actor) {
     user_metadata: { nombre: input.name, apellido: input.surname },
   });
   try {
-    const result = await query(`UPDATE usuario SET id_rol=$2,nombre=$3,apellido=$4,dni=$5,usuario=$6,estado=$7
+    const profileValues = [created.id, input.roleId, input.name, input.surname, input.dni || null, input.username, input.active === false ? 'INACTIVO' : 'ACTIVO'];
+    // Con PostgreSQL de Supabase el trigger de auth.users ya creó el perfil.
+    let result = await query(`UPDATE usuario SET id_rol=$2,nombre=$3,apellido=$4,dni=$5,usuario=$6,estado=$7
       WHERE auth_user_id=$1
       RETURNING id_usuario AS id,nombre AS name,apellido AS surname,dni,correo AS email,usuario AS username,estado AS status`,
-    [created.id, input.roleId, input.name, input.surname, input.dni || null, input.username, input.active === false ? 'INACTIVO' : 'ACTIVO']);
-    if (!result.rowCount) throw new AppError('Supabase creó la cuenta, pero no apareció el perfil vinculado. Revisa el trigger de registro.', 502, 'PROFILE_LINK_FAILED');
+    profileValues);
+    // Con PostgreSQL local no existe ese trigger: el backend crea el perfil vinculado.
+    // Sin contraseña local: la autenticación es solo de Supabase Auth.
+    if (!result.rowCount) {
+      result = await query(`INSERT INTO usuario(auth_user_id,id_rol,nombre,apellido,dni,usuario,estado,correo,contrasena_hash)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'SUPABASE_AUTH_ONLY')
+        RETURNING id_usuario AS id,nombre AS name,apellido AS surname,dni,correo AS email,usuario AS username,estado AS status`,
+      [...profileValues, created.email || input.email]);
+    }
+    if (!result.rowCount) throw new AppError('Supabase creó la cuenta, pero no se pudo crear el perfil vinculado.', 502, 'PROFILE_LINK_FAILED');
     await supabaseAdmin(`users/${created.id}`, 'PUT', { email_confirm: true });
     await audit({ query }, { ...actor, action: 'USUARIO_CREADO', description: `Usuario ${input.username} creado` });
     return result.rows[0];

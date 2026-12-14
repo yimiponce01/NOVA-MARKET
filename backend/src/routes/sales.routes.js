@@ -20,7 +20,7 @@ const paymentSchema = z.object({
 const clientSchema = z.object({
   name: z.string().trim().min(2).max(100), surname: z.string().max(60).optional(),
   dni: z.string().regex(/^\d{8}$/).optional(), ruc: z.string().regex(/^\d{11}$/).optional(),
-  address: z.string().max(150).optional(), email: z.string().email().optional(),
+  address: z.string().max(150).optional(), email: z.string().email().optional(), consent: z.boolean().optional().default(false),
 });
 const receiptSchema = z.object({ saleId: z.coerce.number().int().positive(), type: z.enum(['BOLETA', 'FACTURA']), client: clientSchema.optional().nullable() });
 
