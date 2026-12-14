@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { apiMock, authMock } = vi.hoisted(() => ({ apiMock: vi.fn(), authMock: { session: { user: { id_usuario: 1 } } } }));
@@ -22,6 +22,14 @@ const draft = (overrides = {}) => ({
 });
 const reducedMotion = (reduce) => vi.stubGlobal('matchMedia', vi.fn((query) => ({ matches: reduce && query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {} })));
 const receiptCard = () => document.querySelector('.receipt-print-card');
+// Al cobrar en el POS se abre primero la celebración de venta; la tarjeta del comprobante aparece al cerrarla.
+const finishSaleCelebration = async (receiptNumber) => {
+  const dialog = await screen.findByRole('dialog', { name: /venta completada con éxito/i }, { timeout: 2000 });
+  expect(within(dialog).getByText(new RegExp(receiptNumber))).toBeInTheDocument();
+  expect(receiptCard()).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: /venta completada con éxito/i })).not.toBeInTheDocument());
+};
 
 // Venta normal de un producto. `onReceipt` decide qué hace POST /comprobantes.
 const mockSale = ({ onReceipt, customer = null, birthdayToday = false } = {}) => {
@@ -78,6 +86,7 @@ describe('recuperacion del POS', () => {
     expect(apiMock.mock.calls.some(([path]) => path.endsWith('/pagos'))).toBe(false);
     expect(apiMock.mock.calls.some(([path]) => path.endsWith('/confirmar'))).toBe(false);
     expect(apiMock.mock.calls.filter(([path]) => path === '/comprobantes').length).toBe(1);
+    await finishSaleCelebration('B001-00000009');
     expect(await screen.findByText('Comprobante generado', {}, { timeout: 2000 })).toBeInTheDocument();
     expect(screen.getByText('B001-00000009')).toBeInTheDocument();
   });
@@ -122,10 +131,13 @@ describe('recuperacion del POS', () => {
     expect(screen.queryByText('Comprobante generado')).not.toBeInTheDocument();
 
     resolveReceipt();
+    await finishSaleCelebration('B001-00000009');
     expect(await screen.findByText('Comprobante generado', {}, { timeout: 2000 })).toBeInTheDocument();
     await waitFor(() => expect(apiMock.mock.calls.filter(([path]) => path === '/ventas/71').length).toBe(3));
     expect(screen.getAllByText('Comprobante generado')).toHaveLength(1);
     expect(screen.getByText(/24\.90/)).toBeInTheDocument();
+    // Tras la nueva recuperación, ni la celebración ni la animación se repiten para el mismo comprobante.
+    expect(screen.queryByRole('dialog', { name: /venta completada con éxito/i })).not.toBeInTheDocument();
   });
 
   it('anima al recuperar al cargar una venta que ya tiene comprobante y no lo repite tras recargar', async () => {
@@ -168,6 +180,7 @@ describe('recuperacion del POS', () => {
     render(<PosPage />);
     await sellOne();
 
+    await finishSaleCelebration('B001-00000011');
     expect(await screen.findByText('Comprobante generado')).toBeInTheDocument();
     expect(screen.getAllByText('Comprobante generado')).toHaveLength(1);
     expect(screen.getByText('B001-00000011')).toBeInTheDocument();
@@ -187,6 +200,7 @@ describe('recuperacion del POS', () => {
     await sellOne();
 
     await waitFor(() => expect(localStorage.getItem('nova-market-pos-active-sale')).toBeNull());
+    await finishSaleCelebration('B001-00000012');
     expect(screen.getByText('Comprobante generado')).toBeInTheDocument();
     expect(screen.getByText('Boleta')).toBeInTheDocument();
     expect(receiptCard()).toHaveTextContent(/24\.90/);
@@ -208,7 +222,11 @@ describe('recuperacion del POS', () => {
     await sellOne();
 
     await waitFor(() => expect(localStorage.getItem('nova-market-pos-active-sale')).toBeNull());
-    expect(AudioContext).toHaveBeenCalledTimes(1);
+    // Preparación del audio en el gesto y timbre de la venta: ambos fallan sin afectar a la venta.
+    expect(AudioContext).toHaveBeenCalledTimes(2);
+    await finishSaleCelebration('B001-00000013');
+    // El sonido de impresión se intenta una sola vez, al aparecer la tarjeta.
+    await waitFor(() => expect(AudioContext).toHaveBeenCalledTimes(3));
     expect(screen.getByText(/Venta confirmada\. Boleta B001-00000013 generada localmente\./)).toBeInTheDocument();
     expect(receiptCard()).toHaveTextContent(/24\.90/);
     expect(await screen.findByText('Comprobante generado', {}, { timeout: 2000 })).toBeInTheDocument();
@@ -227,6 +245,7 @@ describe('recuperacion del POS', () => {
     fireEvent.click(screen.getByRole('button', { name: /Cerrar y continuar con la venta/ }));
 
     await sellOne();
+    await finishSaleCelebration('B001-00000014');
     expect(await screen.findByText('Comprobante generado')).toBeInTheDocument();
     expect(state.confirmOptions).toEqual([{ method: 'POST', body: { customerId: 9 } }]);
     await waitFor(() => expect(apiMock.mock.calls.filter(([path]) => path === '/clientes/identificar')).toHaveLength(2));
@@ -297,6 +316,7 @@ describe('recuperacion del POS', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Emitir comprobante boleta/ }));
     await waitFor(() => expect(localStorage.getItem('nova-market-pos-active-sale')).toBeNull());
     expect(localStorage.getItem('nova-market-pos-payment-71')).toBeNull();
+    await finishSaleCelebration('B001-00000010');
     expect(await screen.findByText('Comprobante generado', {}, { timeout: 2000 })).toBeInTheDocument();
     expect(screen.getAllByText('Comprobante generado')).toHaveLength(1);
     expect(paymentCalls).toHaveLength(1);

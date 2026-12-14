@@ -7,7 +7,10 @@ import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
 import BirthdayCelebration from '../components/BirthdayCelebration.jsx';
 import LoyaltyCelebration from '../components/LoyaltyCelebration.jsx';
+import SaleSuccessCelebration, { playSaleChime, primeSaleAudio } from '../components/SaleSuccessCelebration.jsx';
 import { notifyDataChanged } from '../services/dataEvents.js';
+
+const prefersReducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ACTIVE_SALE_KEY = 'nova-market-pos-active-sale';
 const PENDING_CREATION_KEY = 'nova-market-pos-pending-creation';
@@ -47,6 +50,11 @@ export default function PosPage() {
   // Animación de comprobante generado: { receipt, total, key }. Solo una vez por comprobante.
   const [receiptPrint, setReceiptPrint] = useState(null);
   const animatedReceiptIds = useRef(new Set());
+  // Celebración de venta completada: { receiptType, receiptNumber, total }. Se abre con el comprobante
+  // devuelto por la API al cobrar en el POS (no al recuperar una venta al cargar la página).
+  const [saleCelebration, setSaleCelebration] = useState(null);
+  const saleAudioCtxRef = useRef(null);
+  const soundedReceiptKeys = useRef(new Set());
 
   const count = (value) => new Intl.NumberFormat('es-PE').format(value);
 
@@ -68,7 +76,7 @@ export default function PosPage() {
   };
 
   // Solo se llama con un comprobante ya devuelto por la API; nunca bloquea ni altera la venta.
-  const showReceiptPrint = (receipt, total) => {
+  const showReceiptPrint = (receipt, total, { celebrate = false } = {}) => {
     const receiptId = receipt?.id ?? receipt?.id_comprobante;
     const series = receipt?.serie || receipt?.series;
     const number = receipt?.numero || receipt?.number;
@@ -83,9 +91,22 @@ export default function PosPage() {
     } catch {
       // Sin almacenamiento disponible, el registro en memoria sigue evitando repeticiones.
     }
-    playReceiptPrintSound();
     setReceiptPrint({ receipt, total, key });
+    if (celebrate) {
+      setSaleCelebration({ receiptType: receipt.type || receipt.tipo || 'BOLETA', receiptNumber: `${series}-${number}`, total: Number(total) });
+      if (!prefersReducedMotion()) void playSaleChime(saleAudioCtxRef);
+    }
   };
+
+  // Una sola capa a pantalla completa a la vez: cumpleaños > venta completada > fidelidad. La tarjeta de
+  // impresión del comprobante aparece al cerrarse esas capas y su sonido suena entonces, una vez por
+  // comprobante, para no solaparse con el timbre de la venta ni con la música de fidelidad.
+  const receiptVisible = Boolean(receiptPrint) && !birthdayName && !saleCelebration && !loyaltyCelebration;
+  useEffect(() => {
+    if (!receiptVisible || soundedReceiptKeys.current.has(receiptPrint.key)) return;
+    soundedReceiptKeys.current.add(receiptPrint.key);
+    playReceiptPrintSound();
+  }, [receiptVisible, receiptPrint]);
 
   const load = async () => {
     setCash({ loading: true, data: null, error: '' });
@@ -217,6 +238,8 @@ export default function PosPage() {
 
   const payAndConfirm = async () => {
     if (!validDocument) return;
+    // Desbloquea el audio dentro del gesto del usuario para el timbre posterior a los await.
+    if (!prefersReducedMotion()) primeSaleAudio(saleAudioCtxRef);
     setBusy(true);
     try {
       let current = sale;
@@ -251,7 +274,7 @@ export default function PosPage() {
         method: 'POST', body: { saleId: current.id, type: receiptType, client: clientData },
       });
       const associatedDni = identified && identified.dni === client.dni ? identified.dni : null;
-      showReceiptPrint(receipt, current.total);
+      showReceiptPrint(receipt, current.total, { celebrate: true });
       clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false); setIdentified(null);
       const issuedType = receipt.type || receipt.tipo || receiptType;
       notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
@@ -265,7 +288,7 @@ export default function PosPage() {
         const current = await api(`/ventas/${sale.id}`);
         saveSale(current);
       if (current.receipt) {
-          showReceiptPrint(current.receipt, current.total);
+          showReceiptPrint(current.receipt, current.total, { celebrate: true });
           clearSale(current.id);
           setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false); setIdentified(null);
           notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);
@@ -375,8 +398,9 @@ export default function PosPage() {
     </Modal>}
     <Toast {...toast} />
     {birthdayName && <BirthdayCelebration name={birthdayName} onClose={() => setBirthdayName('')} />}
-    {!birthdayName && loyaltyCelebration && <LoyaltyCelebration {...loyaltyCelebration} onClose={() => setLoyaltyCelebration(null)} />}
-    {receiptPrint && <ReceiptPrintAnimation
+    {!birthdayName && saleCelebration && <SaleSuccessCelebration {...saleCelebration} onClose={() => setSaleCelebration(null)} />}
+    {!birthdayName && !saleCelebration && loyaltyCelebration && <LoyaltyCelebration {...loyaltyCelebration} onClose={() => setLoyaltyCelebration(null)} />}
+    {receiptVisible && <ReceiptPrintAnimation
       key={receiptPrint.key}
       receipt={receiptPrint.receipt}
       total={receiptPrint.total}

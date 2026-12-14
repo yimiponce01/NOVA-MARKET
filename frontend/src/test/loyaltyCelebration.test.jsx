@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { apiMock, authMock } = vi.hoisted(() => ({ apiMock: vi.fn(), authMock: { session: { user: { id_usuario: 1 } } } }));
@@ -245,11 +245,18 @@ describe('POS: un nuevo hito tras una compra pagada', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Cobrar ahora/ }));
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /Confirmar y emitir boleta/ })); });
 
+    // Orden sin solapamientos: venta completada -> hito de fidelidad -> tarjeta del comprobante.
+    const saleDialog = await screen.findByRole('dialog', { name: /venta completada con éxito/i });
+    await waitFor(() => expect(identifyBodies).toHaveLength(2));
+    expect(screen.queryByRole('heading', { name: '¡ERES NUESTRO CLIENTE MÁS FIEL!' })).not.toBeInTheDocument();
+    fireEvent.click(within(saleDialog).getByRole('button', { name: 'Continuar' }));
     expect(await screen.findByRole('heading', { name: '¡ERES NUESTRO CLIENTE MÁS FIEL!' })).toBeInTheDocument();
     expect(text(screen.getByText(/^Hito/))).toBe('Hito 1,000 · Cliente legendario');
-    // La animación del comprobante convive con la celebración de fidelidad (una sola de cada una).
-    expect(screen.getAllByText('Comprobante generado')).toHaveLength(1);
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.queryByText('Comprobante generado')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar y continuar con la venta' }));
+    expect(await screen.findAllByText('Comprobante generado')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(identifyBodies).toEqual([{ dni: '70000999', consent: false }, { dni: '70000999', consent: false }]);
     const confirm = apiMock.mock.calls.find(([path]) => path === '/ventas/81/confirmar');
     expect(confirm[1]).toEqual({ method: 'POST', body: { customerId: 5 } });
