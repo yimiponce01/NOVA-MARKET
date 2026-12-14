@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  Bell, Box, ChevronDown, ClipboardList, History, LayoutDashboard, LogOut, Menu, ReceiptText, UserRound,
+  Bell, Box, ChevronDown, ClipboardList, History, LayoutDashboard, LogOut, Menu, Moon, ReceiptText, Sun, UserRound,
   Settings, ShoppingCart, Truck, Users, WalletCards, X,
 } from 'lucide-react';
 import Logo from '../components/Logo.jsx';
@@ -36,16 +36,45 @@ const titles = {
   '/admin/reportes': 'Reportes', '/admin/configuracion': 'Configuración', '/admin/auditoria': 'Auditoría',
 };
 
+const THEME_STORAGE_KEY = 'nova-market-theme';
+
 export default function AppShell() {
   const { session, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light');
   const location = useLocation();
   const user = session.user;
   const initials = `${user.nombre?.[0] || ''}${user.apellido?.[0] || ''}`;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    document.documentElement.dataset.theme = nextTheme;
+    setTheme(nextTheme);
+  };
+
   return <div className="app-shell">
     {open && <button className="sidebar-scrim" onClick={() => setOpen(false)} aria-label="Cerrar menú" />}
     <aside className={`sidebar ${open ? 'sidebar-open' : ''}`}>
-      <div className="sidebar-logo"><Logo /><button className="sidebar-close" onClick={() => setOpen(false)}><X /></button></div>
+      <div className="sidebar-logo">
+        <Logo />
+        <button
+          className="theme-toggle"
+          type="button"
+          role="switch"
+          aria-checked={theme === 'dark'}
+          aria-label={`Activar modo ${theme === 'dark' ? 'claro' : 'oscuro'}`}
+          title={`Activar modo ${theme === 'dark' ? 'claro' : 'oscuro'}`}
+          onClick={toggleTheme}
+        >
+          <span className="theme-toggle-thumb">{theme === 'dark' ? <Moon /> : <Sun />}</span>
+        </button>
+        <button className="sidebar-close" onClick={() => setOpen(false)} aria-label="Cerrar menú"><X /></button>
+      </div>
       <nav>{groups.map((group) => {
         const items = group.items.filter((item) => item[3].includes(user.rol));
         if (!items.length) return null;

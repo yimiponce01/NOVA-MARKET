@@ -64,6 +64,14 @@ describe('autenticación Supabase de NOVA MARKET', () => {
     expect(fetch.mock.calls[0][0]).toContain('/auth/v1/token?grant_type=password');
     await waitFor(() => expect(bearer).toBe(`Bearer ${activeSession.access_token}`));
     expect(localStorage.getItem(storageKey)).toContain(activeSession.refresh_token);
+    const themeToggle = screen.getByRole('switch', { name: 'Activar modo oscuro' });
+    fireEvent.click(themeToggle);
+    expect(themeToggle).toHaveAttribute('aria-checked', 'true');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+    expect(localStorage.getItem('nova-market-theme')).toBe('dark');
+    fireEvent.click(screen.getByRole('button', { name: /cerrar sesión/i }));
+    expect(await screen.findByRole('heading', { name: /bienvenido de nuevo/i })).toBeInTheDocument();
+    expect(localStorage.getItem('nova-market-theme')).toBe('dark');
   });
 
   it('registra sin enviar un rol y solicita confirmar el correo', async () => {
