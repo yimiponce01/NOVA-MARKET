@@ -6,6 +6,9 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/response.js';
 import { validate } from '../validators/validate.js';
 import * as service from '../services/sales.service.js';
+import { listSales, saleDetail, scopeUser } from '../services/sales-history.service.js';
+import { deleteSale, saleDeletionStatus } from '../services/sale-deletion.service.js';
+import { refundSale } from '../services/sale-refund.service.js';
 import { paymentProcessor, saleCreationService } from '../composition.js';
 
 const sales = Router();
@@ -24,6 +27,27 @@ const clientSchema = z.object({
 });
 const receiptSchema = z.object({ saleId: z.coerce.number().int().positive(), type: z.enum(['BOLETA', 'FACTURA']), client: clientSchema.optional().nullable() });
 
+// Historial de ventas (solo lectura): administrador ve todas; cajero, las suyas.
+const historyAccess = [authenticate, authorize('CAJERO', 'ADMINISTRADOR')];
+sales.get('/historial', ...historyAccess, asyncHandler(async (req, res) =>
+  ok(res, await listSales(req.query, { userId: scopeUser(req.user) }), 'Historial de ventas consultado.')));
+sales.get('/historial/:id', ...historyAccess, validate(z.object({ id: z.coerce.number().int().positive() }), 'params'), asyncHandler(async (req, res) => {
+  const detail = await saleDetail(req.params.id, { userId: scopeUser(req.user) });
+  // Solo el administrador recibe el plazo de eliminación (el cajero no puede eliminar).
+  if (req.user.role === 'ADMINISTRADOR') detail.deletion = await saleDeletionStatus(req.params.id);
+  return ok(res, detail, 'Venta consultada.');
+}));
+// «Eliminar venta»: solo administrador, dentro de los 5 minutos posteriores a la confirmación
+// (validado en el backend). Eliminación lógica: ver sale-deletion.service.js.
+sales.delete('/historial/:id', authenticate, authorize('ADMINISTRADOR'), validate(z.object({ id: z.coerce.number().int().positive() }), 'params'), asyncHandler(async (req, res) =>
+  ok(res, await deleteSale(req.params.id, { userId: req.user.sub, ip: req.ip }), 'Venta eliminada.')));
+
+// «Anular con devolución»: venta EN_PROCESO con pago aprobado que no pudo confirmarse.
+// Cajero dueño de la venta (con su turno abierto) o administrador. Ver sale-refund.service.js.
+const refundSchema = z.object({ reason: z.string().trim().min(3).max(150) });
+sales.post('/:id/devolucion', authenticate, authorize('CAJERO', 'ADMINISTRADOR'),
+  validate(z.object({ id: z.coerce.number().int().positive() }), 'params'), validate(refundSchema), asyncHandler(async (req, res) =>
+    ok(res, await refundSale(req.params.id, req.body, { userId: req.user.sub, role: req.user.role, ip: req.ip }), 'Venta anulada con devolución.')));
 sales.use(authenticate, authorize('CAJERO'));
 sales.post('/', validate(z.object({ cashRegisterId: z.coerce.number().int().positive() })), asyncHandler(async (req, res) => {
   const result = await saleCreationService.create(req.body, { userId: req.user.sub, ip: req.ip }, req.get('Idempotency-Key'));
@@ -39,8 +63,10 @@ sales.post('/:id/pagos', validate(paymentSchema), asyncHandler(async (req, res) 
     ...req.body,
     idempotencyKey: parseIdempotencyKey(req.get('Idempotency-Key')),
   }, { userId: req.user.sub, ip: req.ip }, { paymentProcessor }), 'Pago registrado.', 201)));
-sales.post('/:id/confirmar', asyncHandler(async (req, res) =>
-  ok(res, await service.confirmSale(Number(req.params.id), { userId: req.user.sub, ip: req.ip }), 'Venta confirmada.')));
+// customerId: cliente identificado en el POS (opcional); se asocia a la venta al confirmarla.
+const confirmSchema = z.object({ customerId: z.coerce.number().int().positive().optional().nullable() }).optional();
+sales.post('/:id/confirmar', validate(confirmSchema), asyncHandler(async (req, res) =>
+  ok(res, await service.confirmSale(Number(req.params.id), { userId: req.user.sub, ip: req.ip }, { customerId: req.body?.customerId ?? null }), 'Venta confirmada.')));
 sales.post('/:id/anular', asyncHandler(async (req, res) =>
   ok(res, await service.cancelSale(Number(req.params.id), { userId: req.user.sub, ip: req.ip }), 'Venta anulada.')));
 

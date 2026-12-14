@@ -4,6 +4,11 @@ import { AppError } from '../utils/AppError.js';
 
 const users = new UserRepository();
 
+// Códigos de error de Supabase Auth (GoTrue) que indican que el token no autentica a nadie.
+// Observados con GoTrue v2.199 en el stack E2E local: bad_jwt (firma, formato o expiración)
+// y session_not_found (sesión revocada). Cualquier otro 403 del proveedor se mantiene como 403.
+const INVALID_SESSION_CODES = new Set(['bad_jwt', 'no_authorization', 'session_not_found', 'session_expired', 'user_not_found']);
+
 function logAuthFailure(event, fields = {}) {
   // Never include request headers, tokens, provider response bodies, or key values.
   console.error(JSON.stringify({ level: 'error', area: 'auth', event, ...fields }));
@@ -39,12 +44,16 @@ export async function authenticate(req, _res, next) {
   if (!response.ok) {
     const providerError = await response.json().catch(() => ({}));
     const providerMessage = String(providerError.message || providerError.msg || providerError.code || '');
-    const providerCode = String(providerError.code || providerError.error || 'UNKNOWN').slice(0, 80);
+    // GoTrue v2 responde { code: <HTTP>, error_code: 'bad_jwt', msg }; versiones anteriores usaban code/error.
+    const providerCode = String(providerError.error_code || providerError.code || providerError.error || 'UNKNOWN').slice(0, 80);
     logAuthFailure('provider_rejected_token', { httpStatus: response.status, providerCode });
     if (response.status === 401 && /invalid api key|missing api key|api key.*(invalid|missing)/i.test(providerMessage)) {
       return next(new AppError('La clave pública configurada para validar sesiones no es válida.', 503, 'AUTH_PROVIDER_CONFIG'));
     }
-    if (response.status === 401) {
+    // GoTrue responde 403 (no 401) cuando el JWT es inválido, manipulado, expirado o su
+    // sesión fue revocada (códigos bad_jwt, session_not_found...). Para la API eso es una
+    // autenticación fallida: 401 INVALID_TOKEN, así el frontend cierra la sesión.
+    if (response.status === 401 || (response.status === 403 && INVALID_SESSION_CODES.has(providerCode))) {
       return next(new AppError('La sesión de Supabase es inválida o expiró.', 401, 'INVALID_TOKEN'));
     }
     if (response.status === 403) {

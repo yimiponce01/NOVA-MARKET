@@ -29,8 +29,8 @@ async function deductStockForSale(db, saleId, details, actor) {
     }
     await db.query('UPDATE inventario SET stock_actual=$2::int WHERE id_producto=$1', [detail.id_producto, resultingStock]);
     await syncStockAlert(db, detail.id_producto);
-    await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)
-      VALUES ($1,$2,'SALIDA_VENTA',$3,'Venta confirmada',$4)`, [detail.id_producto, actor.userId, detail.cantidad, `VENTA-${saleId}`]);
+    await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia,direccion,stock_resultante)
+      VALUES ($1,$2,'SALIDA_VENTA',$3,'Venta confirmada',$4,'SALIDA',$5)`, [detail.id_producto, actor.userId, detail.cantidad, `VENTA-${saleId}`, resultingStock]);
   }
 }
 
@@ -80,6 +80,7 @@ export async function getSale(id, userId, db = { query }) {
   return {
     id: sale.rows[0].id_venta, status: sale.rows[0].estado, date: sale.rows[0].fecha_hora,
     cashRegisterId: sale.rows[0].id_caja, cashRegister: sale.rows[0].caja, cashier: sale.rows[0].cajero,
+    customerId: sale.rows[0].id_cliente ?? null,
     total, taxable, tax, paid, pending, items: details.rows, payments: payments.rows,
     receipt: receipts.rows[0] || null,
   };
@@ -158,6 +159,11 @@ export async function addPayment(saleId, input, actor, { paymentProcessor } = {}
       if (locked.rows[0].estado !== 'EN_PROCESO') {
         throw new AppError('La venta ya no puede modificarse.', 409, 'SALE_NOT_EDITABLE');
       }
+      // Sin turno abierto no se cobra: el pago quedaría fuera de todo cierre de caja.
+      // Bloquear el turno serializa el cobro con el cierre (closeCash usa el mismo FOR UPDATE).
+      const openShift = await db.query(`SELECT id_cierre FROM cierre_caja
+        WHERE id_caja=$1 AND id_usuario=$2 AND estado='ABIERTA' FOR UPDATE`, [locked.rows[0].id_caja, actor.userId]);
+      if (!openShift.rowCount) throw new AppError('Debes abrir la caja antes de registrar pagos.', 409, 'CASH_NOT_OPEN');
       const sale = await getSale(saleId, actor.userId, db);
       if (sale.total <= 0) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
       const validationError = getCashPaymentValidationError({
@@ -191,7 +197,19 @@ export async function addPayment(saleId, input, actor, { paymentProcessor } = {}
   }
 }
 
-export async function confirmSale(saleId, actor) {
+/**
+ * Cliente identificado en el POS que se asocia a la venta al confirmarla.
+ * Solo un cliente ACTIVO existente; si no existe, la venta continúa sin
+ * cliente (nunca se bloquea por la identificación). No reemplaza un cliente
+ * ya asociado.
+ */
+async function resolveIdentifiedCustomer(db, customerId) {
+  if (!customerId) return null;
+  const customer = await db.query(`SELECT id_cliente FROM cliente WHERE id_cliente=$1 AND estado='ACTIVO'`, [customerId]);
+  return customer.rowCount ? customer.rows[0].id_cliente : null;
+}
+
+export async function confirmSale(saleId, actor, { customerId = null } = {}) {
   return transaction(async (db) => {
     const locked = await db.query('SELECT estado FROM venta WHERE id_venta=$1 AND id_usuario=$2 FOR UPDATE', [saleId, actor.userId]);
     if (!locked.rowCount) throw new AppError('Venta no encontrada.', 404, 'SALE_NOT_FOUND');
@@ -203,8 +221,9 @@ export async function confirmSale(saleId, actor) {
     if (!details.rowCount) throw new AppError('La venta no tiene productos.', 409, 'EMPTY_SALE');
     const sale = await getSale(saleId, actor.userId, db);
     if (Math.abs(sale.paid - sale.total) > 0.001) throw new AppError('El pago debe cubrir exactamente el total.', 409, 'PAYMENT_INCOMPLETE');
+    const identifiedCustomer = await resolveIdentifiedCustomer(db, customerId);
     await deductStockForSale(db, saleId, details.rows, actor);
-    await db.query(`UPDATE venta SET estado='PAGADA' WHERE id_venta=$1`, [saleId]);
+    await db.query(`UPDATE venta SET estado='PAGADA',id_cliente=COALESCE(id_cliente,$2) WHERE id_venta=$1`, [saleId, identifiedCustomer]);
     await audit(db, { ...actor, action: 'VENTA_CONFIRMADA', description: `Venta ${saleId} confirmada por S/ ${sale.total.toFixed(2)}` });
     return getSale(saleId, actor.userId, db);
   });
@@ -215,7 +234,7 @@ export async function cancelSale(saleId, actor) {
     await assertOwnedDraft(db, saleId, actor.userId, true);
     const approvedPayment = await db.query("SELECT 1 FROM pago WHERE id_venta=$1 AND estado='APROBADO' LIMIT 1", [saleId]);
     if (approvedPayment.rowCount) {
-      throw new AppError('No se puede anular una venta con pagos aprobados.', 409, 'SALE_HAS_PAYMENT');
+      throw new AppError('No se puede anular una venta con pagos aprobados: usa «Anular con devolución».', 409, 'SALE_HAS_PAYMENT');
     }
     await db.query(`UPDATE venta SET estado='ANULADA' WHERE id_venta=$1`, [saleId]);
     await audit(db, { ...actor, action: 'VENTA_ANULADA', description: `Venta ${saleId} anulada antes de confirmar` });
@@ -266,7 +285,8 @@ export async function issueReceipt(input, actor) {
       VALUES ($1,$2,$3,$4,$5,'GENERADO') RETURNING *`,
     [input.saleId, input.type, series, number, sale.rows[0].total]);
     await db.query('UPDATE configuracion SET valor=$2 WHERE clave=$1', [`CORRELATIVO_${configKey}`, String(next)]);
-    await db.query(`UPDATE venta SET id_cliente=$2,tipo_comprobante=$3,serie=$4,numero=$5 WHERE id_venta=$1`,
+    // Sin cliente en el comprobante se conserva el cliente asociado al confirmar en el POS.
+    await db.query(`UPDATE venta SET id_cliente=COALESCE($2,id_cliente),tipo_comprobante=$3,serie=$4,numero=$5 WHERE id_venta=$1`,
     [input.saleId, clientId, input.type, series, number]);
     await audit(db, { ...actor, action: 'COMPROBANTE_GENERADO', description: `${input.type} ${series}-${number} generada; SUNAT no configurada` });
     return { ...receipt.rows[0], externalStatus: 'INTEGRACION_NO_CONFIGURADA' };

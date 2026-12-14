@@ -19,8 +19,8 @@ router.put('/productos/:id', authenticate, authorize(...managementRoles), valida
   ok(res, await service.updateProduct(Number(req.params.id), req.body, { userId: req.user.sub, ip: req.ip }), 'Producto actualizado.')));
 router.get('/categorias', authenticate, asyncHandler(async (_req, res) => ok(res, await service.listCategories(), 'Categorías consultadas.')));
 router.post('/categorias', authenticate, authorize(...managementRoles), validate(categorySchema.omit({ active: true })), asyncHandler(async (req, res) =>
-  ok(res, await service.createCategory(req.body), 'Categoría creada.', 201)));
+  ok(res, await service.createCategory(req.body, { userId: req.user.sub, ip: req.ip }), 'Categoría creada.', 201)));
 router.put('/categorias/:id', authenticate, authorize(...managementRoles), validate(categorySchema.partial()), asyncHandler(async (req, res) =>
-  ok(res, await service.updateCategory(Number(req.params.id), req.body), 'Categoría actualizada.')));
+  ok(res, await service.updateCategory(Number(req.params.id), req.body, { userId: req.user.sub, ip: req.ip }), 'Categoría actualizada.')));
 
 export default router;

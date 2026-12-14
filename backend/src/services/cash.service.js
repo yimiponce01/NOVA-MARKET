@@ -1,4 +1,5 @@
 import { query, transaction } from '../config/database.js';
+import { pushBusinessRange } from '../utils/business-time.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
 
@@ -31,9 +32,23 @@ export async function getShiftSummary(shiftId, db = { query }) {
     FROM pago p JOIN venta v ON v.id_venta=p.id_venta
     WHERE v.id_caja=$1 AND v.id_usuario=$2 AND v.fecha_hora >= $3
       AND ($4::timestamp IS NULL OR v.fecha_hora <= $4) AND p.estado='APROBADO'
+      AND v.estado <> 'ANULADA' -- una venta eliminada no suma al efectivo esperado del turno
     GROUP BY p.metodo_pago`, [shift.rows[0].id_caja, shift.rows[0].id_usuario, shift.rows[0].fecha_apertura, shift.rows[0].fecha_cierre]);
   const byMethod = Object.fromEntries(payments.rows.map((row) => [row.method, Number(row.total)]));
   const initial = Number(shift.rows[0].monto_inicial);
+  // Devoluciones registradas en el turno (informativo: la venta devuelta ya está ANULADA y
+  // su pago no suma al efectivo esperado).
+  const refunds = await db.query(`SELECT COALESCE(SUM(monto),0) AS total,COUNT(*) AS count
+    FROM devolucion_pago WHERE id_cierre=$1`, [shiftId]);
+  // Ventas cobradas que no llegaron a confirmarse: su efectivo está en caja pero no es venta.
+  // Deben confirmarse o anularse con devolución antes de cerrar el turno.
+  const pending = await db.query(`SELECT v.id_venta AS id,COALESCE(SUM(p.monto),0) AS paid
+    FROM venta v JOIN pago p ON p.id_venta=v.id_venta AND p.estado='APROBADO'
+    LEFT JOIN devolucion_pago d ON d.id_pago=p.id_pago
+    WHERE v.id_caja=$1 AND v.id_usuario=$2 AND v.fecha_hora >= $3
+      AND ($4::timestamp IS NULL OR v.fecha_hora <= $4) AND v.estado='EN_PROCESO'
+      AND d.id_devolucion IS NULL
+    GROUP BY v.id_venta ORDER BY v.id_venta`, [shift.rows[0].id_caja, shift.rows[0].id_usuario, shift.rows[0].fecha_apertura, shift.rows[0].fecha_cierre]);
   return {
     id: shift.rows[0].id_cierre,
     cashRegister: shift.rows[0].codigo,
@@ -47,6 +62,8 @@ export async function getShiftSummary(shiftId, db = { query }) {
     difference: shift.rows[0].diferencia == null ? null : Number(shift.rows[0].diferencia),
     observation: shift.rows[0].observacion,
     status: shift.rows[0].estado,
+    refunds: { count: Number(refunds.rows[0].count), total: Number(refunds.rows[0].total) },
+    pendingPaidSales: pending.rows.map((row) => ({ id: Number(row.id), paid: Number(row.paid) })),
   };
 }
 
@@ -56,6 +73,11 @@ export async function closeCash(input, actor) {
       WHERE id_caja=$1 AND id_usuario=$2 AND estado='ABIERTA' FOR UPDATE`, [input.cashRegisterId, actor.userId]);
     if (!opened.rowCount) throw new AppError('No existe un turno abierto para este usuario y caja.', 409, 'CASH_NOT_OPEN');
     const summary = await getShiftSummary(opened.rows[0].id_cierre, db);
+    if (summary.pendingPaidSales.length) {
+      const ids = summary.pendingPaidSales.map((sale) => sale.id).join(', ');
+      throw new AppError(`Hay ventas cobradas sin confirmar (${ids}). Confírmalas o anúlalas con devolución antes de cerrar la caja.`,
+        409, 'PAID_SALES_PENDING', { sales: summary.pendingPaidSales });
+    }
     const difference = Number(input.countedAmount) - summary.expectedCash;
     if (Math.abs(difference) >= 0.005 && !input.observation?.trim()) {
       throw new AppError('Registra una observación para la diferencia de caja.', 422, 'OBSERVATION_REQUIRED');
@@ -71,8 +93,7 @@ export async function closeCash(input, actor) {
 export async function listClosures(filters) {
   const params = [];
   const where = [`cc.estado='CERRADA'`];
-  if (filters.from) { params.push(filters.from); where.push(`cc.fecha_cierre >= $${params.length}`); }
-  if (filters.to) { params.push(filters.to); where.push(`cc.fecha_cierre < ($${params.length}::date + INTERVAL '1 day')`); }
+  pushBusinessRange(where, params, 'cc.fecha_cierre', filters);
   const result = await query(`SELECT cc.id_cierre AS id,c.codigo AS "cashRegister",CONCAT(u.nombre,' ',u.apellido) AS cashier,
     cc.fecha_apertura AS "openedAt",cc.fecha_cierre AS "closedAt",cc.monto_inicial AS "initialAmount",
     cc.monto_esperado AS "expectedAmount",cc.monto_final AS "countedAmount",cc.diferencia AS difference,cc.observacion AS observation

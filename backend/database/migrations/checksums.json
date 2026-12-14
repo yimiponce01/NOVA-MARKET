@@ -10,5 +10,6 @@
   "009_performance_indexes.sql": "b530a4d94f37d93c6b90207061557e9107f0c6a38783afd1bd5a811e1f0f6b8b",
   "010_demo_data_batches.sql": "f29b7f4416f923992a2336556a8920c26223a8b720614d3f3850d38830c06343",
   "011_customer_loyalty_index.sql": "f18285a442e4f42ba7bd3fba72010c480c18d257245b303cf3c424e8e0cfb271",
-  "012_customer_loyalty_milestones.sql": "ba04f6ed6709dd2667a7406d9009b55512cbf1c1c20ef79c47f59aa8954591d6"
+  "012_customer_loyalty_milestones.sql": "ba04f6ed6709dd2667a7406d9009b55512cbf1c1c20ef79c47f59aa8954591d6",
+  "013_traceability_refunds_sku.sql": "380f42266bfd8a319dbf47d57df67e769689a6c2735286525cca03be871cdc16"
 }

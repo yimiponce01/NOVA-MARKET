@@ -107,11 +107,11 @@ export async function receiveOrder(id, input, actor) {
       const pending = Number(detail.rows[0].cantidad) - Number(detail.rows[0].cantidad_recibida);
       if (received.quantity > pending) throw new AppError('La cantidad recibida supera la pendiente.', 422, 'RECEIPT_EXCEEDS_PENDING');
       await db.query(`UPDATE detalle_orden_compra SET cantidad_recibida=cantidad_recibida+$2 WHERE id_detalle=$1`, [received.detailId, received.quantity]);
-      await db.query(`UPDATE inventario SET stock_actual=stock_actual+$2 WHERE id_producto=$1`, [detail.rows[0].id_producto, received.quantity]);
+      const updatedStock = await db.query(`UPDATE inventario SET stock_actual=stock_actual+$2 WHERE id_producto=$1 RETURNING stock_actual`, [detail.rows[0].id_producto, received.quantity]);
       await syncStockAlert(db, detail.rows[0].id_producto);
-      await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)
-        VALUES ($1,$2,'INGRESO',$3,'Recepción de mercadería',$4)`,
-      [detail.rows[0].id_producto, actor.userId, received.quantity, `OC-${id}`]);
+      await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia,direccion,stock_resultante)
+        VALUES ($1,$2,'INGRESO',$3,'Recepción de mercadería',$4,'ENTRADA',$5)`,
+      [detail.rows[0].id_producto, actor.userId, received.quantity, `OC-${id}`, updatedStock.rows[0]?.stock_actual ?? null]);
       if (received.lotNumber || received.expirationDate) {
         if (!received.lotNumber || !received.expirationDate) throw new AppError('El lote requiere número y fecha de vencimiento.', 422, 'INCOMPLETE_LOT');
         await db.query(`INSERT INTO lote(id_producto,id_orden,numero_lote,fecha_vencimiento,cantidad)

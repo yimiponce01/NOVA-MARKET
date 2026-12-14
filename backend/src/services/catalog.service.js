@@ -146,21 +146,42 @@ export async function listCategories() {
   return result.rows;
 }
 
-export async function createCategory(input) {
+export async function createCategory(input, actor) {
   try {
-    return (await query(`INSERT INTO categoria(nombre,descripcion) VALUES ($1,$2)
-      RETURNING id_categoria AS id,nombre AS name,descripcion AS description,estado AS status`, [input.name, input.description || null])).rows[0];
+    return await transaction(async (db) => {
+      const created = (await db.query(`INSERT INTO categoria(nombre,descripcion) VALUES ($1,$2)
+        RETURNING id_categoria AS id,nombre AS name,descripcion AS description,estado AS status`, [input.name, input.description || null])).rows[0];
+      await audit(db, { ...actor, action: 'CATEGORIA_CREADA', description: `Categoría ${created.id} "${created.name}" creada` });
+      return created;
+    });
   } catch (error) {
     if (error.code === '23505') throw new AppError('La categoría ya existe.', 409, 'DUPLICATE_CATEGORY');
     throw error;
   }
 }
 
-export async function updateCategory(id, input) {
-  const result = await query(`UPDATE categoria SET nombre=COALESCE($2,nombre),descripcion=COALESCE($3,descripcion),
-    estado=COALESCE($4,estado) WHERE id_categoria=$1
-    RETURNING id_categoria AS id,nombre AS name,descripcion AS description,estado AS status`,
-  [id, input.name, input.description, input.active == null ? null : input.active ? 'ACTIVO' : 'INACTIVO']);
-  if (!result.rowCount) throw new AppError('Categoría no encontrada.', 404, 'CATEGORY_NOT_FOUND');
-  return result.rows[0];
+export async function updateCategory(id, input, actor) {
+  try {
+    return await transaction(async (db) => {
+      const before = await db.query('SELECT nombre,descripcion,estado FROM categoria WHERE id_categoria=$1 FOR UPDATE', [id]);
+      if (!before.rowCount) throw new AppError('Categoría no encontrada.', 404, 'CATEGORY_NOT_FOUND');
+      const result = await db.query(`UPDATE categoria SET nombre=COALESCE($2,nombre),descripcion=COALESCE($3,descripcion),
+        estado=COALESCE($4,estado) WHERE id_categoria=$1
+        RETURNING id_categoria AS id,nombre AS name,descripcion AS description,estado AS status`,
+      [id, input.name, input.description, input.active == null ? null : input.active ? 'ACTIVO' : 'INACTIVO']);
+      const after = result.rows[0];
+      const old = before.rows[0];
+      const changes = [
+        old.nombre !== after.name && `nombre "${old.nombre}" -> "${after.name}"`,
+        (old.descripcion ?? null) !== (after.description ?? null) && 'descripción',
+        old.estado !== after.status && `estado ${old.estado} -> ${after.status}`,
+      ].filter(Boolean);
+      await audit(db, { ...actor, action: 'CATEGORIA_ACTUALIZADA',
+        description: `Categoría ${id} actualizada: ${changes.length ? changes.join(', ') : 'sin cambios'}` });
+      return after;
+    });
+  } catch (error) {
+    if (error.code === '23505') throw new AppError('La categoría ya existe.', 409, 'DUPLICATE_CATEGORY');
+    throw error;
+  }
 }

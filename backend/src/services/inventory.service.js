@@ -2,7 +2,8 @@ import { query, transaction } from '../config/database.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
 import { syncStockAlert } from './stock-alert.service.js';
-import { calculateNextStock, InventoryRuleError } from '../domain/inventory-movement.js';
+import { calculateNextStock, InventoryRuleError, movementDirection } from '../domain/inventory-movement.js';
+import { businessDate, pushBusinessRange } from '../utils/business-time.js';
 
 export async function listInventory(filters) {
   const params = [`%${filters.q || ''}%`];
@@ -20,11 +21,15 @@ export async function listMovements({ productId, from, to }) {
   const params = [];
   const where = ['1=1'];
   if (productId) { params.push(productId); where.push(`m.id_producto=$${params.length}`); }
-  if (from) { params.push(from); where.push(`m.fecha >= $${params.length}`); }
-  if (to) { params.push(to); where.push(`m.fecha < ($${params.length}::date + INTERVAL '1 day')`); }
+  pushBusinessRange(where, params, 'm.fecha', { from, to });
+  // direction: ENTRADA/SALIDA (NULL solo en AJUSTE anteriores a la migración 013);
+  // signedQuantity: cantidad con signo cuando la dirección es conocida.
   const result = await query(`SELECT m.id_movimiento AS id,m.tipo_movimiento AS type,m.cantidad AS quantity,
+    m.direccion AS direction,
+    CASE m.direccion WHEN 'ENTRADA' THEN m.cantidad WHEN 'SALIDA' THEN -m.cantidad END AS "signedQuantity",
+    m.stock_resultante AS "resultingStock",
     m.fecha AS date,m.motivo AS reason,m.referencia AS reference,p.nombre AS product,
-    CONCAT(u.nombre,' ',u.apellido) AS user
+    CONCAT(u.nombre,' ',u.apellido) AS "user"
     FROM movimiento_inventario m JOIN producto p ON p.id_producto=m.id_producto
     LEFT JOIN usuario u ON u.id_usuario=m.id_usuario
     WHERE ${where.join(' AND ')} ORDER BY m.fecha DESC LIMIT 200`, params);
@@ -49,11 +54,14 @@ export async function createMovement(input, actor) {
     }
     await db.query('UPDATE inventario SET stock_actual=$2 WHERE id_producto=$1', [input.productId, next]);
     await syncStockAlert(db, input.productId);
-    const movement = await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia)
-      VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-    [input.productId, actor.userId, input.type, input.quantity, input.reason, input.reference || null]);
-    await audit(db, { ...actor, action: 'MOVIMIENTO_INVENTARIO', description: `${input.type} de ${input.quantity} unidades en producto ${input.productId}` });
-    return { ...movement.rows[0], resultingStock: next };
+    const direction = movementDirection(input);
+    const movement = await db.query(`INSERT INTO movimiento_inventario(id_producto,id_usuario,tipo_movimiento,cantidad,motivo,referencia,direccion,stock_resultante)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [input.productId, actor.userId, input.type, input.quantity, input.reason, input.reference || null, direction, next]);
+    const sign = direction === 'ENTRADA' ? '+' : '-';
+    await audit(db, { ...actor, action: 'MOVIMIENTO_INVENTARIO',
+      description: `${input.type} ${direction} ${sign}${input.quantity} unidades en producto ${input.productId}: stock ${inventory.rows[0].stock_actual} -> ${next}` });
+    return { ...movement.rows[0], direction, resultingStock: next };
   });
 }
 
@@ -77,12 +85,14 @@ export async function attendAlert(id, actor) {
   return result.rows[0];
 }
 
-export async function listLots({ upcoming = false }) {
-  const extra = upcoming ? `AND l.fecha_vencimiento <= CURRENT_DATE +
+export async function listLots({ upcoming = false, now = new Date() }) {
+  // El horizonte de vencimiento parte del día comercial de Lima (no de CURRENT_DATE en UTC).
+  const params = upcoming ? [businessDate(now)] : [];
+  const extra = upcoming ? `AND l.fecha_vencimiento <= $1::date +
     (SELECT COALESCE(valor,'30')::int FROM configuracion WHERE clave='DIAS_ALERTA_VENCIMIENTO')` : '';
   const result = await query(`SELECT l.id_lote AS id,l.numero_lote AS number,l.fecha_vencimiento AS "expirationDate",
     l.cantidad AS quantity,l.estado AS status,p.nombre AS product,p.id_producto AS "productId"
     FROM lote l JOIN producto p ON p.id_producto=l.id_producto
-    WHERE l.estado='VIGENTE' ${extra} ORDER BY l.fecha_vencimiento`);
+    WHERE l.estado='VIGENTE' ${extra} ORDER BY l.fecha_vencimiento`, params);
   return result.rows;
 }

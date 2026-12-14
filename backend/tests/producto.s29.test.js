@@ -29,6 +29,10 @@ before(async () => {
   pool = new adapter.Pool();
   await pool.query(await fs.readFile(new URL('../database/migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
   await pool.query('ALTER TABLE usuario ADD COLUMN auth_user_id VARCHAR(36)');
+  // 013: el alta registra el movimiento de apertura con dirección y saldo; el SKU automático usa una secuencia.
+  await pool.query('ALTER TABLE movimiento_inventario ADD COLUMN direccion VARCHAR(10)');
+  await pool.query('ALTER TABLE movimiento_inventario ADD COLUMN stock_resultante INTEGER');
+  await pool.query('CREATE SEQUENCE producto_sku_seq START WITH 1');
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   const { seedDatabase } = await import('../src/services/seed.service.js');
@@ -90,10 +94,17 @@ function startServerWithEnvironment(overrides) {
         DOTENV_CONFIG_PATH: path.join(backendDirectory, '.env.s29-missing'),
         NODE_ENV: 'test',
         PORT: '0',
+        DB_TARGET: 'docker',
+        DB_HOST: '127.0.0.1',
+        DB_PORT: '5433',
+        DB_NAME: 'nova_market_test',
+        DB_USER: 'fake-test-user',
+        DB_PASSWORD: 'fake-test-password',
+        DATABASE_URL: '',
         SUPABASE_URL: 'https://test.supabase.co',
         SUPABASE_ANON_KEY: 'sb_publishable_test_key_1234567890',
-        DB_PASSWORD: 'fake-test-password',
         ...overrides,
+        DATABASE_URL: undefined,
       },
       windowsHide: true,
     });
@@ -266,24 +277,38 @@ test('TC-07 el arranque real rechaza límites inválidos antes de escuchar y con
     assert.doesNotMatch(result.output, /NOVA API escuchando/);
   }
 
-  const { assertRuntimeEnv } = await import('../src/config/env.js');
-  const original = {
-    PRODUCT_NAME_MIN: process.env.PRODUCT_NAME_MIN,
-    PRODUCT_NAME_MAX: process.env.PRODUCT_NAME_MAX,
+   const { assertRuntimeEnv } = await import('../src/config/env.js');
+
+  const baseEnvironment = { ...process.env };
+delete baseEnvironment.DATABASE_URL;
+
+  const validRuntimeEnvironment = {
+    ...baseEnvironment,
+    DB_TARGET: 'docker',
+    DB_HOST: '127.0.0.1',
+    DB_PORT: '5433',
+    DB_NAME: 'nova_market_test',
+    DB_USER: 'fake-test-user',
+    DB_PASSWORD: 'fake-test-password',
   };
-  try {
-    process.env.PRODUCT_NAME_MAX = 'cien';
-    assert.throws(() => assertRuntimeEnv(), /PRODUCT_NAME_MAX/);
-    process.env.PRODUCT_NAME_MIN = '101';
-    process.env.PRODUCT_NAME_MAX = '100';
-    assert.throws(() => assertRuntimeEnv(), /PRODUCT_NAME_MIN.*PRODUCT_NAME_MAX/);
-  } finally {
-    for (const [name, value] of Object.entries(original)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
-});
+
+  assert.throws(
+    () => assertRuntimeEnv({
+      ...validRuntimeEnvironment,
+      PRODUCT_NAME_MAX: 'cien',
+    }),
+    /PRODUCT_NAME_MAX/,
+  );
+
+  assert.throws(
+    () => assertRuntimeEnv({
+      ...validRuntimeEnvironment,
+      PRODUCT_NAME_MIN: '101',
+      PRODUCT_NAME_MAX: '100',
+    }),
+    /PRODUCT_NAME_MIN.*PRODUCT_NAME_MAX/,
+     );
+  });
 
 test('Extra A código duplicado responde 409 DUPLICATE_CODE', async () => {
   const input = productInput({ code: 'S29-DUPLICADO' });

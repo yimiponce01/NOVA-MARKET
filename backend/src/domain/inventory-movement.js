@@ -14,6 +14,11 @@ export function classifyMovement({ type, adjustment }) {
   throw new TypeError('Tipo de movimiento no válido.');
 }
 
+/** Valor persistido en movimiento_inventario.direccion (migración 013). */
+export function movementDirection({ type, adjustment }) {
+  return classifyMovement({ type, adjustment }).direction > 0 ? 'ENTRADA' : 'SALIDA';
+}
+
 /** Preconditions: current stock is finite/non-negative; quantity is a positive integer. */
 export function calculateNextStock({ currentStock, type, adjustment, quantity }) {
   const current = Number(currentStock);
