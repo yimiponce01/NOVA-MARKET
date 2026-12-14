@@ -4,12 +4,13 @@ import { Badge, Button, Modal, PageState, Toast } from '../components/ui.jsx';
 import { useApi, useQuery } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
 import { useAuth } from '../context/useAuth.js';
+import { notifyDataChanged } from '../services/dataEvents.js';
 
 export default function InventoryPage() {
   const { session } = useAuth();
   const [q, setQ] = useState('');
-  const inventory = useQuery(`/inventario?q=${encodeURIComponent(q)}`, [q]);
-  const products = useQuery(`/productos?q=${encodeURIComponent(q)}`, [q]);
+  const inventory = useQuery(`/inventario?q=${encodeURIComponent(q)}`, [q], { topics: ['inventario'], refreshOnFocus: true });
+  const products = useQuery(`/productos?q=${encodeURIComponent(q)}`, [q], { topics: ['inventario'], refreshOnFocus: true });
   const categories = useQuery('/categorias');
   const api = useApi();
   const [modal, setModal] = useState(null);
@@ -23,7 +24,7 @@ export default function InventoryPage() {
         productId: Number(form.productId), type: form.type || 'INGRESO', adjustment: form.adjustment || undefined,
         quantity: Number(form.quantity), reason: form.reason, reference: form.reference || undefined,
       } });
-      setModal(null); setForm({}); await inventory.reload(); await products.reload(); notify('Movimiento registrado.');
+      setModal(null); setForm({}); notifyDataChanged('inventario', 'alertas'); await inventory.reload(); await products.reload(); notify('Movimiento registrado.');
     } catch (error) { notify(error.message, 'error'); }
   };
   const submitProduct = async (event) => {
@@ -33,7 +34,7 @@ export default function InventoryPage() {
         categoryId: Number(form.categoryId), code: form.code, name: form.name, description: form.description || undefined,
         price: Number(form.price), minimumStock: Number(form.minimumStock), initialStock: Number(form.initialStock || 0), location: form.location || undefined,
       } });
-      setModal(null); setForm({}); await inventory.reload(); await products.reload(); notify('Producto creado.');
+      setModal(null); setForm({}); notifyDataChanged('inventario', 'alertas'); await inventory.reload(); await products.reload(); notify('Producto creado.');
     } catch (error) { notify(error.message, 'error'); }
   };
   const tone = (status) => status === 'AGOTADO' ? 'danger' : status === 'STOCK_BAJO' ? 'warning' : 'success';

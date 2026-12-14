@@ -11,6 +11,8 @@ export class ApiError extends Error {
 
 export async function request(path, { token, body, headers, ...options } = {}) {
   const response = await fetch(`${API_URL}${path}`, {
+    // Datos operativos: nunca se reutiliza una respuesta guardada por el navegador.
+    cache: 'no-store',
     ...options,
     headers: {
       Accept: 'application/json',

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  Bell, Box, ChevronDown, ClipboardList, LayoutDashboard, LogOut, Menu, ReceiptText,
+  Bell, Box, ChevronDown, ClipboardList, History, LayoutDashboard, LogOut, Menu, ReceiptText, UserRound,
   Settings, ShoppingCart, Truck, Users, WalletCards, X,
 } from 'lucide-react';
 import Logo from '../components/Logo.jsx';
@@ -13,6 +13,8 @@ const groups = [
     ['/pos', 'Punto de venta', ShoppingCart, ['CAJERO']],
     ['/caja', 'Apertura / cierre', WalletCards, ['CAJERO', 'ADMINISTRADOR']],
     ['/comprobantes', 'Comprobantes', ReceiptText, ['CAJERO', 'ADMINISTRADOR']],
+    ['/historial-ventas', 'Historial de ventas', History, ['CAJERO', 'ADMINISTRADOR']],
+    ['/clientes', 'Clientes', UserRound, ['CAJERO', 'ADMINISTRADOR']],
   ] },
   { label: 'ALMACÉN', roles: ['ADMINISTRADOR', 'LOGISTICA_ALMACEN', 'ENCARGADO_INVENTARIO', 'ASISTENTE_ADMINISTRATIVO', 'TRABAJADOR'], items: [
     ['/inventario', 'Stock disponible', Box, ['ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'LOGISTICA_ALMACEN', 'ASISTENTE_ADMINISTRATIVO', 'TRABAJADOR']],
@@ -29,7 +31,7 @@ const groups = [
 
 const titles = {
   '/dashboard': 'Dashboard', '/pos': 'Punto de venta', '/caja': 'Apertura y cierre de caja',
-  '/comprobantes': 'Comprobantes', '/inventario': 'Stock disponible', '/alertas': 'Alertas de stock',
+  '/comprobantes': 'Comprobantes', '/historial-ventas': 'Historial de ventas', '/clientes': 'Clientes', '/inventario': 'Stock disponible', '/alertas': 'Alertas de stock',
   '/ordenes': 'Órdenes y recepción', '/admin/usuarios': 'Usuarios y roles',
   '/admin/reportes': 'Reportes', '/admin/configuracion': 'Configuración', '/admin/auditoria': 'Auditoría',
 };

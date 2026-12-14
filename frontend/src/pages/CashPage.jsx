@@ -4,6 +4,7 @@ import { Badge, Button, InlineMessage, PageState, Toast } from '../components/ui
 import { useApi, useQuery } from '../hooks/useApi.js';
 import { dateTime, money } from '../utils/format.js';
 import { useAuth } from '../context/useAuth.js';
+import { notifyDataChanged } from '../services/dataEvents.js';
 
 export default function CashPage() {
   const { session } = useAuth();
@@ -11,13 +12,13 @@ export default function CashPage() {
 }
 
 function AdminClosures() {
-  const closures = useQuery('/caja/cierres');
+  const closures = useQuery('/caja/cierres', [], { topics: ['caja'], refreshOnFocus: true });
   return <div className="page-stack"><section className="section-heading"><div><span className="eyebrow">CAJA · SUPERVISIÓN</span><h2>Historial de cierres</h2><p>Turnos cerrados, montos y diferencias registradas.</p></div></section><section className="panel"><PageState loading={closures.loading} error={closures.error} empty={!closures.data?.length} emptyTitle="A?n no hay cierres" emptyMessage="El historial se llena cuando un cajero cierra un turno." onRetry={closures.reload}><div className="table-scroll"><table><thead><tr><th>Caja</th><th>Cajero</th><th>Apertura</th><th>Cierre</th><th>Esperado</th><th>Contado</th><th>Diferencia</th></tr></thead><tbody>{closures.data?.map((row) => <tr key={row.id}><td>{row.cashRegister}</td><td>{row.cashier}</td><td>{dateTime(row.openedAt)}</td><td>{dateTime(row.closedAt)}</td><td>{money(row.expectedAmount)}</td><td>{money(row.countedAmount)}</td><td><Badge tone={Number(row.difference) === 0 ? 'success' : 'danger'}>{money(row.difference)}</Badge></td></tr>)}</tbody></table></div></PageState></section></div>;
 }
 
 function CashierCash() {
   const api = useApi();
-  const state = useQuery('/caja/estado');
+  const state = useQuery('/caja/estado', [], { topics: ['caja', 'ventas'], refreshOnFocus: true });
   const [initial, setInitial] = useState('200');
   const [counted, setCounted] = useState('');
   const [observation, setObservation] = useState('');
@@ -29,10 +30,10 @@ function CashierCash() {
     try {
       if (action === 'open') {
         await api('/caja/apertura', { method: 'POST', body: { cashRegisterId: 1, initialAmount: Number(initial) } });
-        setToast('Caja abierta correctamente.'); await state.reload();
+        setToast('Caja abierta correctamente.'); notifyDataChanged('caja'); await state.reload();
       } else {
         const result = await api('/caja/cierre', { method: 'POST', body: { cashRegisterId: state.data.cashRegisterId, countedAmount: Number(counted), observation } });
-        setSummary(result); setToast('Cierre registrado correctamente.'); await state.reload();
+        setSummary(result); setToast('Cierre registrado correctamente.'); notifyDataChanged('caja'); await state.reload();
       }
     } catch (error) { setToast(error.message); }
     finally { setBusy(false); window.setTimeout(() => setToast(''), 3000); }

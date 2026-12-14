@@ -5,6 +5,8 @@ import { useAuth } from '../context/useAuth.js';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
 import BirthdayCelebration from '../components/BirthdayCelebration.jsx';
+import LoyaltyCelebration from '../components/LoyaltyCelebration.jsx';
+import { notifyDataChanged } from '../services/dataEvents.js';
 
 const ACTIVE_SALE_KEY = 'nova-market-pos-active-sale';
 const PENDING_CREATION_KEY = 'nova-market-pos-pending-creation';
@@ -24,6 +26,8 @@ export default function PosPage() {
   const [receiptType, setReceiptType] = useState('BOLETA');
   const [client, setClient] = useState({ name: '', dni: '', ruc: '' });
   const [clientConsent, setClientConsent] = useState(false);
+  // Cliente identificado por DNI en el POS; se asocia a la venta al confirmarla si el DNI no cambió.
+  const [identified, setIdentified] = useState(null);
   const [busy, setBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
   const [toast, setToast] = useState({ message: '', type: 'success' });
@@ -32,6 +36,10 @@ export default function PosPage() {
   const [lookupBusy, setLookupBusy] = useState(false);
   const [customerMessage, setCustomerMessage] = useState('');
   const [birthdayName, setBirthdayName] = useState('');
+  // Celebración de fidelidad: { name, purchases, milestone }. Nunca coincide con la de cumpleaños.
+  const [loyaltyCelebration, setLoyaltyCelebration] = useState(null);
+
+  const count = (value) => new Intl.NumberFormat('es-PE').format(value);
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
@@ -158,7 +166,7 @@ export default function PosPage() {
 
   const cancel = async () => {
     if (!sale) return;
-    try { await api(`/ventas/${sale.id}/anular`, { method: 'POST' }); clearSale(sale.id); notify('Venta anulada sin afectar inventario.'); }
+    try { await api(`/ventas/${sale.id}/anular`, { method: 'POST' }); clearSale(sale.id); notify('Venta anulada sin afectar inventario.'); notifyDataChanged('ventas'); }
     catch (error) { notify(error.message, 'error'); }
   };
 
@@ -184,29 +192,37 @@ export default function PosPage() {
         saveSale(current);
       }
       if (current.status === 'EN_PROCESO') {
-        current = await api(`/ventas/${current.id}/confirmar`, { method: 'POST' });
+        const customerId = identified && identified.dni === client.dni ? identified.id : null;
+        current = await api(`/ventas/${current.id}/confirmar`, customerId ? { method: 'POST', body: { customerId } } : { method: 'POST' });
         saveSale(current);
       }
       if (current.status !== 'PAGADA') throw new Error('La venta no quedó confirmada. Consulta su estado antes de continuar.');
+      // Venta pagada: ventas, stock, caja, cliente y alertas cambiaron.
+      notifyDataChanged('ventas', 'inventario', 'caja', 'clientes', 'alertas');
       const clientData = hasClient
         ? { name: client.name.trim(), consent: clientConsent, ...(receiptType === 'FACTURA' ? { ruc: client.ruc } : client.dni ? { dni: client.dni } : {}) }
         : null;
       const receipt = current.receipt || await api('/comprobantes', {
         method: 'POST', body: { saleId: current.id, type: receiptType, client: clientData },
       });
-      clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
+      const associatedDni = identified && identified.dni === client.dni ? identified.dni : null;
+      clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false); setIdentified(null);
       const issuedType = receipt.type || receipt.tipo || receiptType;
       notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
+      notifyDataChanged('ventas');
       const catalog = await api('/productos'); setProducts(catalog);
       setRecoveryError('');
+      // La venta pagada puede completar un nuevo hito de fidelidad.
+      if (associatedDni) checkLoyaltyAfterSale(associatedDni);
     } catch (error) {
       try {
         const current = await api(`/ventas/${sale.id}`);
         saveSale(current);
       if (current.receipt) {
           clearSale(current.id);
-          setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
+          setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false); setIdentified(null);
           notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);
+          notifyDataChanged('ventas', 'inventario', 'caja', 'clientes', 'alertas');
           return;
         }
         if (current.status === 'PAGADA') setPayment(true);
@@ -218,6 +234,32 @@ export default function PosPage() {
     finally { setBusy(false); }
   };
 
+  // Prioridad: 1) cumpleaños (solo su celebración), 2) hito de fidelidad, 3) cliente normal.
+  // birthday/celebrated: cumpleaños de hoy y registro de la felicitación del día.
+  // loyalty.celebrated: esta consulta registró un hito nuevo (el backend no lo hace el día del cumpleaños).
+  const showCelebration = (result) => {
+    if (result.birthday) {
+      // La animación de cumpleaños solo se muestra una vez por cliente y día.
+      if (result.celebrated) setBirthdayName(result.customer.name);
+      return;
+    }
+    const loyalty = result.loyalty;
+    if (loyalty?.celebrated && loyalty.milestone) {
+      setLoyaltyCelebration({ name: result.customer.name, purchases: loyalty.purchases, milestone: loyalty.milestone });
+    }
+  };
+
+  const loyaltyNote = (result) => {
+    const loyalty = result.loyalty;
+    if (!loyalty) return '';
+    const purchases = ` Compras acumuladas: ${count(loyalty.purchases)}.`;
+    if (result.birthday || loyalty.celebrated) return purchases;
+    if (loyalty.milestone && loyalty.recognitionUnavailable) return `${purchases} Alcanzó el hito «${loyalty.milestone.title}»; su celebración se activará cuando se habilite el registro de reconocimientos.`;
+    if (loyalty.milestone && loyalty.recognized) return `${purchases} ${loyalty.milestone.title}: reconocimiento ya entregado.`;
+    if (!loyalty.milestone && loyalty.nextMilestone) return `${purchases} Faltan ${count(loyalty.nextMilestone.remaining)} para «${loyalty.nextMilestone.title}».`;
+    return purchases;
+  };
+
   const identifyCustomer = async () => {
     if (!/^\d{8}$/.test(lookupDni)) { setCustomerMessage('Ingresa un DNI válido de 8 dígitos.'); return; }
     setLookupBusy(true); setCustomerMessage('');
@@ -225,16 +267,24 @@ export default function PosPage() {
       const result = await api('/clientes/identificar', { method: 'POST', body: { dni: lookupDni, consent: lookupConsent } });
       if (result.customer) {
         setClient((current) => ({ ...current, name: result.customer.name, dni: result.customer.dni }));
+        setIdentified(result.customer.id ? { id: result.customer.id, dni: result.customer.dni } : null);
         setClientConsent(true);
         setLookupConsent(false);
-        // birthday: hoy cumple años. celebrated: esta consulta registró la felicitación del día.
-        // La animación solo se muestra una vez por cliente y día.
         const birthdayNote = result.birthday && !result.celebrated && !result.greetingError ? ' ¡Hoy es su cumpleaños! Ya fue felicitado hoy.' : '';
-        setCustomerMessage(`Cliente identificado: ${result.customer.name}.${birthdayNote}${result.message ? ` ${result.message}` : ''}`);
-        if (result.birthday && result.celebrated) setBirthdayName(result.customer.name);
+        setCustomerMessage(`Cliente identificado: ${result.customer.name}.${birthdayNote}${loyaltyNote(result)}${result.message ? ` ${result.message}` : ''}`);
+        showCelebration(result);
       } else setCustomerMessage(result.message || 'No fue posible identificar al cliente. Puedes continuar la venta.');
     } catch (error) { setCustomerMessage(`${error.message} Puedes continuar la venta.`); }
     finally { setLookupBusy(false); }
+  };
+
+  // Tras una venta pagada con cliente: misma consulta, sin consentimiento (nunca llega a Scrall
+  // para un cliente ya registrado). Solo puede lanzar la celebración de un hito nuevo.
+  const checkLoyaltyAfterSale = async (dni) => {
+    try {
+      const result = await api('/clientes/identificar', { method: 'POST', body: { dni, consent: false } });
+      if (result.customer && !result.birthday && result.loyalty?.celebrated && result.loyalty.milestone) showCelebration(result);
+    } catch { /* la venta ya terminó: un fallo aquí no la afecta */ }
   };
 
   return <PageState loading={cash.loading} error={cash.error} onRetry={load}><div className="pos-layout">
@@ -272,5 +322,6 @@ export default function PosPage() {
     </Modal>}
     <Toast {...toast} />
     {birthdayName && <BirthdayCelebration name={birthdayName} onClose={() => setBirthdayName('')} />}
+    {!birthdayName && loyaltyCelebration && <LoyaltyCelebration {...loyaltyCelebration} onClose={() => setLoyaltyCelebration(null)} />}
   </div></PageState>;
 }

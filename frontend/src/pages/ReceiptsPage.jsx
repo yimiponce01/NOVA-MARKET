@@ -6,7 +6,7 @@ import { dateTime, money } from '../utils/format.js';
 
 export default function ReceiptsPage() {
   const [q, setQ] = useState('');
-  const list = useQuery(`/comprobantes?q=${encodeURIComponent(q)}`, [q]);
+  const list = useQuery(`/comprobantes?q=${encodeURIComponent(q)}`, [q], { topics: ['ventas'], refreshOnFocus: true });
   const api = useApi();
   const [detail, setDetail] = useState(null);
   const open = async (id) => setDetail(await api(`/comprobantes/${id}`));

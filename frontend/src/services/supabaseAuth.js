@@ -69,6 +69,6 @@ export const supabaseAuth = {
 };
 
 export function subscribeAuth(listener) {
-  const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => listener(session));
+  const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => listener(session, event));
   return () => subscription.unsubscribe();
 }

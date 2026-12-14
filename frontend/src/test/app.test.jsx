@@ -32,7 +32,8 @@ describe('autenticación Supabase de NOVA MARKET', () => {
   it('rechaza una contraseña incorrecta con el error de Supabase', async () => {
     fetch.mockImplementation(() => jsonResponse({ code: 'invalid_credentials', msg: 'Invalid login credentials' }, 400));
     render(<App />);
-    fireEvent.change(screen.getByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
+    // Primero se verifica la sesión guardada; el formulario aparece al confirmar que no hay sesión.
+    fireEvent.change(await screen.findByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
     fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'WrongPass123' } });
     fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Correo o contraseña incorrectos.');
@@ -55,7 +56,8 @@ describe('autenticación Supabase de NOVA MARKET', () => {
       return jsonResponse({ success: true, data: [] });
     });
     render(<App />);
-    fireEvent.change(screen.getByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
+    // Primero se verifica la sesión guardada; el formulario aparece al confirmar que no hay sesión.
+    fireEvent.change(await screen.findByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
     fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'CorrectPass123' } });
     fireEvent.click(screen.getByRole('button', { name: /ingresar al sistema/i }));
     expect(await screen.findByText('Arroz')).toBeInTheDocument();
