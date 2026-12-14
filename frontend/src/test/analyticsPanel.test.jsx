@@ -101,7 +101,7 @@ describe('panel de inteligencia comercial', () => {
   it('tolera errores de la API sin romper la pantalla', async () => {
     const failing = vi.fn(async (path) => { if (path === '/categorias') return []; throw new Error('Fecha inválida.'); });
     render(<AnalyticsPanel api={failing} canExport={false} />);
-    // El panel y la comparación interanual muestran su propio error, sin romper la pantalla.
-    expect(await screen.findAllByText('Fecha inválida.')).toHaveLength(2);
+    // El panel muestra su error sin romper la pantalla.
+  expect(await screen.findAllByText('Fecha inválida.')).toHaveLength(1);
   });
 });

@@ -21,8 +21,8 @@ const formatRemaining = (seconds) => {
     .join(':');
 };
 /**
- * «Eliminar venta»: solo administrador y durante las 24 horas
- * que informa el backend. Al llegar a 0, el botón desaparece.
+ * «Eliminar venta»: solo administrador y durante los 5 minutos posteriores a la
+ * confirmación; el tiempo restante lo informa el backend (secondsLeft). Al llegar a 0, el botón desaparece.
  */
 
 function SaleDeletion({ sale, onDeleted }) {
