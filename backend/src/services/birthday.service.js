@@ -1,4 +1,5 @@
 import { transaction } from '../config/database.js';
+import { LoyaltyMilestoneService } from './loyalty.service.js';
 
 export const BIRTHDAY_TIME_ZONE = 'America/Lima';
 const DNI_PATTERN = /^\d{8}$/;
@@ -72,10 +73,12 @@ const fullName = (customer) => [customer.nombre, customer.apellido]
 const unidentified = (status, message) => ({ status, message, birthday: false, celebrated: false });
 
 export class BirthdayService {
-  constructor({ runTransaction = transaction, now = () => new Date(), logger = console } = {}) {
+  constructor({ runTransaction = transaction, now = () => new Date(), logger = console, loyalty } = {}) {
     this.runTransaction = runTransaction;
     this.now = now;
     this.logger = logger;
+    // Hitos de fidelidad: mismo ejecutor de transacciones que el resto de la identificación.
+    this.loyalty = loyalty || new LoyaltyMilestoneService({ runTransaction });
   }
 
   async findByDni(dni) {
@@ -94,6 +97,8 @@ export class BirthdayService {
    *    personales locales.
    * 3. birthday = hoy (America/Lima) es su cumpleaños.
    *    celebrated = esta solicitud registró la felicitación del día.
+   * 4. loyalty = compras pagadas acumuladas e hito de fidelidad. Solo se
+   *    registra y celebra (loyalty.celebrated) cuando NO es su cumpleaños.
    */
   async identify({ dni, consent = false, lookup }) {
     if (!isValidDni(dni)) return unidentified('INVALID_DNI', 'Ingresa un DNI válido de 8 dígitos.');
@@ -201,6 +206,16 @@ export class BirthdayService {
         response.greetingError = true;
         response.message ??= 'Hoy es su cumpleaños, pero no se pudo registrar la felicitación. Puedes continuar la venta.';
       }
+    }
+
+    // Fidelidad: el cumpleaños tiene prioridad. Ese día no se registra el hito
+    // (queda pendiente para la siguiente consulta) y no se celebra.
+    try {
+      response.loyalty = await this.loyalty.evaluate(customer.id, { record: !birthday });
+    } catch (error) {
+      // La fidelidad nunca bloquea la identificación ni la venta.
+      this.logger?.warn?.('[loyalty] No se pudo evaluar la fidelidad', { code: error?.code });
+      response.loyalty = null;
     }
     return response;
   }

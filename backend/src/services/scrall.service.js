@@ -99,7 +99,25 @@ export function parseScrallCustomer(payload, requestedDni) {
   if (!payload || payload.message !== 'found data' || !payload.result || typeof payload.result !== 'object') {
     return null;
   }
-  const { nuDni, preNombres, apePaterno, apeMaterno, feNacimiento } = payload.result;
+  const {
+      D_NUDNI: nuDni,
+      D_PRENOMBRES: preNombres,
+      D_APEPATERNO: apePaterno,
+      D_APEMATERNO: apeMaterno,
+      D_FENACIMIENTO: feNacimiento,
+    } = payload.result;
+
+    console.log('[SCRALL_VALIDACION]', {
+      dniType: typeof nuDni,
+      dniMatches: String(nuDni ?? '') === requestedDni,
+      nombresType: typeof preNombres,
+      nombresValidos: Boolean(cleanText(preNombres)),
+      paternoType: typeof apePaterno,
+      maternoType: typeof apeMaterno,
+      fechaType: typeof feNacimiento,
+      fechaFormatoValido: isValidDate(feNacimiento),
+    });
+
   const nombres = cleanText(preNombres);
   const apellidoPaterno = cleanText(apePaterno);
   const apellidoMaterno = cleanText(apeMaterno);
@@ -186,9 +204,14 @@ export async function lookupScrall(dni, {
 
   const customer = parseScrallCustomer(payload, dni);
   if (customer) return customer;
+  
   if (payload?.message === 'found data') {
-    throw new ScrallError('SCRALL_INCOMPLETE', 'Scrall devolvió datos incompletos o de otro DNI. No se registró al cliente; puedes continuar la venta.');
+    throw new ScrallError(
+      'SCRALL_INCOMPLETE',
+      'Scrall devolvió datos incompletos o de otro DNI. No se registró al cliente; puedes continuar la venta.'
+    );
   }
+
   // Errores de negocio de Scrall con HTTP 200 (sin créditos, clave desactivada, etc.).
   throw new ScrallError('SCRALL_UNAVAILABLE', 'Scrall no devolvió datos utilizables. Puedes continuar la venta sin registrar al cliente.');
 }

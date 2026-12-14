@@ -21,9 +21,12 @@ const scrallOptions = (fetchImpl, extra = {}) => ({ apiKey: 'fake-test-key', fet
  * verdad; las operaciones con ON CONFLICT se aplican de forma atómica como en
  * PostgreSQL con su restricción UNIQUE.
  */
-function fakeDatabase({ failGreeting = false } = {}) {
+function fakeDatabase({ failGreeting = false, loyaltyTable = true } = {}) {
   const customers = new Map();
   const greetings = new Set();
+  // Fidelidad: compras pagadas por id de cliente y hitos ya registrados (reconocimiento_fidelidad).
+  const purchases = new Map();
+  const recognitions = [];
   const statements = [];
   let nextId = 1;
   const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -56,11 +59,29 @@ function fakeDatabase({ failGreeting = false } = {}) {
         greetings.add(key);
         return { rows: [{ id_felicitacion: greetings.size }], rowCount: 1 };
       }
+      if (/count\(\*\)::int AS purchases FROM public\.venta/.test(sql)) {
+        assert.match(sql, /estado = 'PAGADA'/);
+        return { rows: [{ purchases: purchases.get(params[0]) || 0 }], rowCount: 1 };
+      }
+      if (sql.includes('public.reconocimiento_fidelidad') && !loyaltyTable) {
+        throw Object.assign(new Error('relation "public.reconocimiento_fidelidad" does not exist'), { code: '42P01' });
+      }
+      if (sql.includes('INSERT INTO public.reconocimiento_fidelidad')) {
+        assert.match(sql, /ON CONFLICT \(id_cliente, hito\) DO NOTHING/);
+        const [customerId, threshold, count] = params;
+        if (recognitions.some((row) => row.customerId === customerId && row.threshold >= threshold)) return { rows: [], rowCount: 0 };
+        recognitions.push({ customerId, threshold, count });
+        return { rows: [{ id_reconocimiento: recognitions.length }], rowCount: 1 };
+      }
+      if (sql.includes('max(hito)::int AS hito FROM public.reconocimiento_fidelidad')) {
+        const values = recognitions.filter((row) => row.customerId === params[0]).map((row) => row.threshold);
+        return { rows: [{ hito: values.length ? Math.max(...values) : null }], rowCount: 1 };
+      }
       throw new Error(`Unexpected SQL ${sql}`);
     },
   };
   return {
-    customers, greetings, statements,
+    customers, greetings, statements, purchases, recognitions,
     seed(row) { const stored = { id: nextId++, ...row }; customers.set(row.dni, stored); return stored; },
     runTransaction: async (work) => work(db),
   };
@@ -242,6 +263,7 @@ test('cliente local con fecha de nacimiento: datos locales, sin Scrall ni consen
     customer: { id: local.id, name: 'Cliente Demo Mostrador', dni: '76453210' },
     birthday: true,
     celebrated: true,
+    loyalty: { purchases: 0, milestone: null, nextMilestone: { threshold: 500, title: 'Cliente más fiel', remaining: 500 }, celebrated: false, recognized: false },
   });
   const second = await service.identify({ dni: '76453210', consent: true, lookup });
   assert.equal(second.birthday, true, 'sigue siendo su cumpleaños');
@@ -255,7 +277,7 @@ test('cliente local que no cumple hoy: respuesta con la misma forma', async () =
   const database = fakeDatabase();
   database.seed({ nombre: 'Rosa', apellido: null, dni: '11112222', birthDate: '1985-05-01' });
   const result = await serviceFor(database).identify({ dni: '11112222', lookup: countingLookup(null) });
-  assert.deepEqual(result, { status: 'IDENTIFIED', customer: { id: 1, name: 'Rosa', dni: '11112222' }, birthday: false, celebrated: false });
+  assert.deepEqual(result, { status: 'IDENTIFIED', customer: { id: 1, name: 'Rosa', dni: '11112222' }, birthday: false, celebrated: false, loyalty: { purchases: 0, milestone: null, nextMilestone: { threshold: 500, title: 'Cliente más fiel', remaining: 500 }, celebrated: false, recognized: false } });
   assert.equal(database.greetings.size, 0);
 });
 
