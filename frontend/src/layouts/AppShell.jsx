@@ -5,7 +5,9 @@ import {
   Settings, ShoppingCart, Truck, Users, WalletCards, X,
 } from 'lucide-react';
 import Logo from '../components/Logo.jsx';
+import AmbientMusicControl from '../components/AmbientMusicControl.jsx';
 import { useAuth } from '../context/useAuth.js';
+import { AmbientMusicProvider } from '../context/AmbientMusicProvider.jsx';
 import { Badge } from '../components/ui.jsx';
 
 const groups = [
@@ -57,7 +59,7 @@ export default function AppShell() {
     setTheme(nextTheme);
   };
 
-  return <div className="app-shell">
+  return <AmbientMusicProvider><div className="app-shell">
     {open && <button className="sidebar-scrim" onClick={() => setOpen(false)} aria-label="Cerrar menú" />}
     <aside className={`sidebar ${open ? 'sidebar-open' : ''}`}>
       <div className="sidebar-logo">
@@ -86,9 +88,9 @@ export default function AppShell() {
     <main className="app-main">
       <header className="topbar">
         <div className="topbar-title"><button className="mobile-menu" onClick={() => setOpen(true)}><Menu /></button><div><span>OPERACIONES</span><h1>{titles[location.pathname] || 'NOVA MARKET'}</h1></div></div>
-        <div className="topbar-meta"><Badge tone="success"><i className="status-dot" />API conectada</Badge><div className="top-user"><div className="avatar">{initials}</div><span><strong>{user.nombre} {user.apellido}</strong><small>{user.rol.replaceAll('_', ' ')}</small></span><ChevronDown /></div></div>
+        <div className="topbar-meta"><AmbientMusicControl /><Badge tone="success"><i className="status-dot" />API conectada</Badge><div className="top-user"><div className="avatar">{initials}</div><span><strong>{user.nombre} {user.apellido}</strong><small>{user.rol.replaceAll('_', ' ')}</small></span><ChevronDown /></div></div>
       </header>
       <div className="page-content"><Outlet /></div>
     </main>
-  </div>;
+  </div></AmbientMusicProvider>;
 }

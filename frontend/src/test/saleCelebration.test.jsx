@@ -10,6 +10,8 @@ vi.mock('../hooks/useApi.js', () => ({ useApi: () => apiMock }));
 vi.mock('../context/useAuth.js', () => ({ useAuth: () => authMock }));
 
 import PosPage from '../pages/PosPage.jsx';
+import AmbientMusicControl from '../components/AmbientMusicControl.jsx';
+import { AmbientMusicProvider } from '../context/AmbientMusicProvider.jsx';
 
 const total = 24.9;
 const draft = (overrides = {}) => ({
@@ -123,5 +125,45 @@ describe('celebración de venta completada', () => {
     expect(within(dialog).getByText(/Factura F001-00000010/)).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /venta completada con éxito/i })).not.toBeInTheDocument());
+  });
+
+  it('pausa la música ambiental durante la celebración y la reanuda al continuar', async () => {
+    const audios = [];
+    vi.stubGlobal('Audio', vi.fn(function FakeAudio(src) {
+      const audio = { src, volume: 1, muted: false, loop: false, preload: '', play: vi.fn(() => Promise.resolve()), pause: vi.fn(), load: vi.fn(), removeAttribute: vi.fn() };
+      audios.push(audio);
+      return audio;
+    }));
+    let paid = false;
+    let confirmed = false;
+    apiMock.mockImplementation(async (path, options = {}) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [{ id: 1, code: 'A1', name: 'Arroz', price: total, stock: 4, status: 'DISPONIBLE' }];
+      if (path === '/ventas' && options.method === 'POST') return draft({ items: [] });
+      if (path === '/ventas/71/items') return draft();
+      if (path === '/ventas/71/pagos') { paid = true; return { id: 1 }; }
+      if (path === '/ventas/71/confirmar') { confirmed = true; return draft({ status: 'PAGADA', paid: total, pending: 0 }); }
+      if (path === '/ventas/71') return draft({ paid: paid ? total : 0, pending: paid ? 0 : total, status: confirmed ? 'PAGADA' : 'EN_PROCESO' });
+      if (path === '/comprobantes' && options.method === 'POST') return { id_comprobante: 11, type: 'BOLETA', serie: 'B001', numero: '00000011' };
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(<AmbientMusicProvider><AmbientMusicControl /><PosPage /></AmbientMusicProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Reproducir música ambiental' }));
+    expect(await screen.findByText('Música ambiental activa.')).toBeInTheDocument();
+
+    fireEvent.change(await screen.findByPlaceholderText(/escanea o escribe/i), { target: { value: 'Arroz' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Arroz/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Cobrar ahora/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirmar y emitir boleta/ }));
+
+    const dialog = await screen.findByRole('dialog', { name: /venta completada con éxito/i });
+    expect(await screen.findByText('Música ambiental en pausa durante una celebración.')).toBeInTheDocument();
+    expect(audios[0].pause).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar' }));
+    expect(await screen.findByText('Música ambiental activa.')).toBeInTheDocument();
+    expect(audios[0].play).toHaveBeenCalledTimes(2);
+    expect(audios).toHaveLength(1);
   });
 });

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
 import ReceiptPrintAnimation, { playReceiptPrintSound } from '../components/ReceiptPrintAnimation.jsx';
 import { useAuth } from '../context/useAuth.js';
+import { useAmbientMusicHold } from '../context/useAmbientMusic.js';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
 import BirthdayCelebration from '../components/BirthdayCelebration.jsx';
@@ -102,6 +103,8 @@ export default function PosPage() {
   // impresión del comprobante aparece al cerrarse esas capas y su sonido suena entonces, una vez por
   // comprobante, para no solaparse con el timbre de la venta ni con la música de fidelidad.
   const receiptVisible = Boolean(receiptPrint) && !birthdayName && !saleCelebration && !loyaltyCelebration;
+  // La música ambiental se pausa mientras haya una celebración con sonido propio.
+  useAmbientMusicHold(Boolean(birthdayName || saleCelebration || loyaltyCelebration));
   useEffect(() => {
     if (!receiptVisible || soundedReceiptKeys.current.has(receiptPrint.key)) return;
     soundedReceiptKeys.current.add(receiptPrint.key);
