@@ -10,9 +10,11 @@ Fecha: 14 de diciembre de 2026 · Rama de trabajo: `integracion/main-estable` (`
 - La 013 se **ensayó sobre una copia restaurada** de la base principal (sección 10).
 - Supabase remoto se **verificó en solo lectura** (sección 11).
 
-Para cerrar quedan cuatro cosas, todas con decisión o autorización pendiente:
-1. Aplicar la 013 a la base principal (5433).
-2. Conciliar y migrar Supabase remoto (008–013).
+**Actualización (noche del 14/12, preparación de lanzamiento):** la 013 ya está aplicada en la base principal (5433), con un respaldo verificado y restaurado antes. Se corrigió la fidelización del POS y el color de las estadísticas, la plantilla del backend ya no lleva la contraseña del usuario demo y se añadió la configuración de Vercel. Detalle en la sección 18.
+
+Para cerrar quedan estas tareas, todas con decisión o autorización pendiente:
+1. Conciliar y migrar Supabase remoto (005–013).
+2. Desplegar el backend (Render) y conectar el frontend a él.
 3. Hacer una revisión visual en un navegador real.
 4. Resolver Scrall.
 
@@ -130,7 +132,7 @@ Verificadas con pruebas de interfaz en jsdom, no en un navegador real:
 | Entorno | Versión | Migraciones aplicadas | Pendientes | RLS | Checksums |
 |---|---|---|---|---|---|
 | A. Supabase E2E local (`nova-market-e2e-integracion`, 17321/17322) | PG 17.12 | 001–013 (incluida la 003) | Ninguna | 28/28 tablas | Columna presente |
-| B. PostgreSQL principal (`nova-market-postgres`, 5433), solo lectura | PG 16.16 | 001, 002, 004–012 (la 003 se omite, como corresponde) | **013** (sin autorizar) | 27/27 | 11 de 11 coinciden con el manifiesto |
+| B. PostgreSQL principal (`nova-market-postgres`, 5433) | PG 16.16 | 001, 002, 004–**013** (la 003 se omite, como corresponde); la 013 se aplicó el 14/12 a las 16:26 (Lima) | Ninguna | **28/28** | 12 de 12 coinciden con el manifiesto |
 | C. Pruebas (`nova_market_test`, 55432) | PG 16.16 | 001, 002, 004–**013** | Ninguna | **28/28** | Sin columna `checksum` (no se añadió, por decisión anterior; la 013 se registró sin hash) |
 | D. Supabase remoto (`ekpq…bjo`), solo lectura | PG 17.12 | Registradas 001–004; **005–007 presentes pero sin registrar** | 008–013 y conciliar 005–007 | 25/25 | Sin columna `checksum` |
 
@@ -238,13 +240,13 @@ Los commits 4e09df1 a edb1bff agrupan el trabajo por área. Algunos archivos mez
 ## 15. Problemas pendientes
 
 1. **Scrall (H9):** 4 tests en rojo. Hace falta una respuesta real de `POST /v1/reniec/basico` con los datos personales ocultos.
-2. **Migración 013 en la base principal (5433):** necesita tu autorización. El respaldo está verificado y la 013 ya se ensayó sobre una copia (sección 10).
+2. ~~Migración 013 en la base principal (5433)~~: **aplicada** (sección 18).
 3. **Supabase remoto:**
    - conciliar el registro de 005–007, insertando en `schema_migration` las filas de objetos que ya existen, y después aplicar 008–013;
    - antes, hacer un respaldo verificable del proyecto;
    - todo requiere tu autorización. Sin este paso, el backend nuevo no funciona contra Supabase remoto.
 4. **Revisión visual en un navegador real.**
-5. **`main` local** sigue en `0ec23e1`. La integración está en `integracion/main-estable`, 21 commits por delante y 0 por detrás de `origin/main`. No se ha hecho push.
+5. **Push a GitHub:** pendiente de autorización (sección 18).
 6. **8 productos de la base principal** tienen un stock que no cuadra con su kárdex (anterior a la 013). Corregirlo con movimientos de apertura históricos es una decisión de negocio.
 7. Los scripts E2E D1–D5 están fuera del repositorio, en el directorio temporal de la sesión. Para que otros puedan repetirlos habría que incorporarlos a `backend/tests/e2e/`.
 8. 3 archivos de respaldo sin seguimiento (`backend/sales.routes.stash-review.txt`, `backend/src/routes/sales.routes.before-history.js` y `ntent .srcconfigenv.js -Encoding utf8`): se conservan sin commitear.
@@ -282,3 +284,53 @@ corepack.cmd pnpm dev
 Estado de los respaldos: `respaldo/main-0ec23e1`, `respaldo/stash0` (`c55c1c9`) y `respaldo/stash1` (`31ed9b9`) están intactos, igual que `stash@{0}` y `stash@{1}`. Las copias de archivos están en `D:\NOVA-MARKET-respaldos\2026-12-14-fase2\` y el volcado E2E previo a la 013 en `D:\NOVA-MARKET-respaldos\2026-12-14-fase6-e2e\`. Los volcados previos a la 013 están en:
 - `D:\NOVA-MARKET-respaldos\2026-12-14-fase10-test\`: base de pruebas, con su `.sha256` y los conteos antes, después y tras la restauración;
 - `D:\NOVA-MARKET-respaldos\2026-12-14-fase10-principal\`: base principal, con su `.sha256` y los conteos antes, tras la restauración y tras el ensayo.
+
+## 18. Preparación de lanzamiento (14/12, noche)
+
+### Migración 013 en la base principal
+Se aplicó con el runner oficial, después de cumplir las 10 condiciones autorizadas:
+- backend detenido y 0 sesiones abiertas;
+- respaldo nuevo `D:\NOVA-MARKET-respaldos\2026-12-14-fase10-principal-aplicacion\nova_market_pre013_final.dump` (SHA-256 `1db1f4cd…03e5f7`), restaurado con éxito en un PostgreSQL 16 desechable;
+- archivo 013 idéntico al que se probó.
+
+**Resultado:**
+- 766 movimientos ENTRADA y 17.996 SALIDA; ninguno sin dirección;
+- las columnas originales de los 18.762 movimientos tienen la misma huella;
+- el stock de los 33 productos y las otras 25 tablas son idénticos;
+- RLS en 28/28 tablas y 0 índices inválidos.
+
+### Correcciones posteriores
+| Commit | Cambio | Pruebas |
+|---|---|---|
+| `88ee3ac` | POS: el hito de fidelidad se comprueba **antes** de recargar el catálogo, así que un fallo de esa recarga ya no impide la celebración. También se comprueba al recuperar una venta pagada cuya respuesta se perdió, sin repetir la comprobación en el mismo cobro. | 3 pruebas nuevas, que fallan con el código anterior. |
+| `8267a30` | `.analytics-stat strong` usa el color fijo `#004834`, que es el `--green-900` del tema claro. La tarjeta es blanca en los dos temas, y el contraste en el tema oscuro pasa de 1,47:1 a 10,62:1. | Cobertura del tema. |
+| `36267f0` | `backend/.env.example` pasa a `DEMO_USER_PASSWORD=CAMBIA_ESTA_CLAVE_DEMO_CAJERO`. El valor real queda solo en el `.env` local y, al desplegar, en una variable privada. **El valor anterior sigue en el historial de Git, que ya es público desde `b6520b1`.** | — |
+| `99fef46` | `frontend/vercel.json`: framework Vite, `pnpm install --frozen-lockfile`, `pnpm build`, salida `dist` y reescritura de todas las rutas a `index.html` (la app usa `BrowserRouter`). | JSON válido; el lockfile está sincronizado. |
+
+### Cambios de datos en la base principal (autorizados, para pruebas manuales)
+- **Cliente 1:** se cambió dos veces el día de su fecha de nacimiento, conservando el año. Sus felicitaciones anteriores se conservan.
+- **Cliente 2:** se eliminaron sus reconocimientos de fidelidad (ids 2 y 3) para repetir la prueba, y se corrigieron su nombre y apellidos. Sus 636 compras pagadas no cambiaron.
+- **Sin rastro en la auditoría:** los cambios se hicieron por SQL, en transacciones con condiciones exactas, así que **no figuran en la tabla `auditoria`**. Las evidencias están en `D:\NOVA-MARKET-respaldos\2026-12-14-*`.
+
+### Validación previa al lanzamiento (ejecutada)
+| Conjunto | Resultado |
+|---|---|
+| Backend (con la base apuntando a un puerto inexistente) | **168 PASS / 4 FAIL / 172** (los 4 de Scrall) |
+| Frontend | **116 PASS / 0 FAIL** (16 archivos) |
+| Build | OK (aviso de bundle mayor de 500 kB) |
+| Bundle | Solo contiene la clave pública `sb_publishable_`; ningún secreto |
+
+### Despliegue: requisitos pendientes
+- **Frontend (Vercel):**
+  - no hay ningún proyecto vinculado ni el CLI tiene una sesión iniciada;
+  - variables necesarias: `VITE_API_URL` (URL pública del backend), `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (la clave **publicable**) y, opcional, `VITE_FEATURE_REPORT_EXPORT`;
+  - sin las dos variables de Supabase, la app no arranca;
+  - ningún secreto debe ir en una variable `VITE_`.
+- **Backend (Render):**
+  - necesita Supabase remoto migrado (005–013) y sus variables privadas, según `backend/.env.supabase.example`;
+  - CORS debe permitir el dominio de Vercel.
+- **Usuario `demo_cajero`:**
+  - `DEMO_USER_PASSWORD` solo la usan los seeds fuera de producción (`seed.js` la ignora con `NODE_ENV=production`);
+  - en el despliegue, el inicio de sesión pasa por Supabase Auth, así que la contraseña hay que configurarla en la identidad de ese usuario en Supabase Auth;
+  - definir la variable en Render no basta para activarla.
+- **Datos de demostración:** los seeds y las pruebas contienen nombres y DNI de clientes de demostración que coinciden con los de la base principal. No se ha confirmado si son ficticios.
