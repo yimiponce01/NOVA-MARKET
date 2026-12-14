@@ -1,10 +1,11 @@
 import { AlertTriangle, Check, Minus, Plus, Search, ShoppingCart, Trash2, WalletCards } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
 import { useAuth } from '../context/useAuth.js';
 import { useApi } from '../hooks/useApi.js';
 import { money } from '../utils/format.js';
 import BirthdayCelebration from '../components/BirthdayCelebration.jsx';
+import SaleSuccessCelebration, { playSaleChime, primeSaleAudio } from '../components/SaleSuccessCelebration.jsx';
 
 const ACTIVE_SALE_KEY = 'nova-market-pos-active-sale';
 const PENDING_CREATION_KEY = 'nova-market-pos-pending-creation';
@@ -32,6 +33,8 @@ export default function PosPage() {
   const [lookupBusy, setLookupBusy] = useState(false);
   const [customerMessage, setCustomerMessage] = useState('');
   const [birthdayName, setBirthdayName] = useState('');
+  const [saleCelebration, setSaleCelebration] = useState(null);
+  const saleAudioCtxRef = useRef(null);
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
@@ -164,6 +167,7 @@ export default function PosPage() {
 
   const payAndConfirm = async () => {
     if (!validDocument) return;
+    primeSaleAudio(saleAudioCtxRef); // prepara audio en el gesto del usuario
     setBusy(true);
     try {
       let current = sale;
@@ -196,17 +200,21 @@ export default function PosPage() {
       });
       clearSale(current.id); setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
       const issuedType = receipt.type || receipt.tipo || receiptType;
-      notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
+      const totalCobrado = Number(current.total);
+      setSaleCelebration({ receiptType: issuedType, receiptNumber: `${receipt.serie}-${receipt.numero}`, total: totalCobrado });
+      void playSaleChime(saleAudioCtxRef);
       const catalog = await api('/productos'); setProducts(catalog);
       setRecoveryError('');
     } catch (error) {
       try {
         const current = await api(`/ventas/${sale.id}`);
         saveSale(current);
-      if (current.receipt) {
+        if (current.receipt) {
           clearSale(current.id);
           setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false);
-          notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);
+          const issuedType = current.receipt.type || current.receipt.tipo || receiptType;
+          setSaleCelebration({ receiptType: issuedType, receiptNumber: `${current.receipt.serie}-${current.receipt.numero}`, total: Number(current.total) });
+          void playSaleChime(saleAudioCtxRef);
           return;
         }
         if (current.status === 'PAGADA') setPayment(true);
@@ -272,5 +280,6 @@ export default function PosPage() {
     </Modal>}
     <Toast {...toast} />
     {birthdayName && <BirthdayCelebration name={birthdayName} onClose={() => setBirthdayName('')} />}
+    {saleCelebration && <SaleSuccessCelebration receiptType={saleCelebration.receiptType} receiptNumber={saleCelebration.receiptNumber} total={saleCelebration.total} onClose={() => setSaleCelebration(null)} />}
   </div></PageState>;
 }

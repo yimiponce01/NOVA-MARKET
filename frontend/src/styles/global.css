@@ -683,3 +683,98 @@
   .summary-grid { grid-template-columns: 1fr; }
   .admin-tabs a { padding: 9px 6px; }
 }
+
+/* Celebración de venta completada */
+.sale-celebration-backdrop {
+  position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(ellipse at 50% 30%, rgba(22,131,63,.18), rgba(0,43,31,.52));
+  backdrop-filter: blur(5px); overflow: hidden;
+}
+.sale-confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.sale-confetti i {
+  position: absolute; top: -20px; border-radius: 3px; opacity: .95;
+  animation-name: sale-confetti-fall; animation-timing-function: cubic-bezier(.25,.46,.45,.94);
+  animation-fill-mode: forwards; animation-iteration-count: 1;
+}
+.sale-celebration-card {
+  position: relative; z-index: 2; width: min(500px, 100%); padding: 40px 34px 30px;
+  border-radius: 28px; background: linear-gradient(180deg, #ffffff 0%, #f7fbf8 100%);
+  border: 1px solid rgba(255,255,255,.9);
+  box-shadow: 0 30px 90px rgba(0, 43, 31, .30), 0 0 0 1px rgba(22,131,63,.08);
+  text-align: center; animation: sale-success-pop .5s cubic-bezier(.2,.9,.3,1.15) both;
+  overflow: hidden;
+}
+.sale-success-glow {
+  position: absolute; top: -80px; left: 50%; transform: translateX(-50%);
+  width: 260px; height: 220px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(74, 201, 122, .28) 0%, rgba(74,201,122,0) 70%);
+  pointer-events: none;
+}
+.sale-success-icon-wrap {
+  position: relative; width: 96px; height: 96px; margin: 0 auto 18px;
+  display: grid; place-items: center;
+}
+.sale-success-icon-ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: linear-gradient(180deg, #dcf5e4 0%, #c8ecd6 100%);
+  box-shadow: 0 10px 28px rgba(22,131,63,.18);
+  animation: sale-ring-pop .6s cubic-bezier(.2,.9,.3,1.2) .05s both;
+}
+.sale-success-icon-ring::after {
+  content: ''; position: absolute; inset: -7px; border-radius: 50%;
+  border: 2px solid rgba(22,131,63,.12);
+}
+.sale-success-icon {
+  position: relative; width: 96px; height: 96px; border-radius: 50%;
+  display: grid; place-items: center; color: #16833f;
+}
+.sale-success-eyebrow {
+  margin: 0 0 8px; color: #16833f; font-size: 11px; font-weight: 800; letter-spacing: .18em;
+}
+.sale-celebration-card h2 {
+  margin: 0; color: #12402e; font-size: clamp(26px, 5.5vw, 34px); line-height: 1.12; letter-spacing: -.01em;
+}
+.sale-success-message {
+  margin: 14px auto 0; max-width: 340px; color: #5f7268; font-size: 14px; line-height: 1.7;
+}
+.sale-success-details { margin-top: 26px; display: grid; gap: 12px; text-align: left; }
+.sale-success-detail {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 16px 18px; border-radius: 16px; background: #f3f8f5; border: 1px solid #e3ece6;
+}
+.sale-success-detail-label { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sale-success-detail-icon { font-size: 18px; line-height: 1; }
+.sale-success-detail span { color: #63756b; font-size: 13px; font-weight: 500; }
+.sale-success-detail strong { color: #174c37; font-size: 15px; font-weight: 700; text-align: right; word-break: break-word; }
+.sale-success-detail.total {
+  background: linear-gradient(135deg, #edf8f0 0%, #e4f3e8 100%); border-color: #cfe5d5;
+}
+.sale-success-detail.total span { color: #3f6a54; }
+.sale-success-detail.total strong { color: #15803a; font-size: 24px; letter-spacing: -.01em; }
+.sale-success-close {
+  margin-top: 24px; width: 100%; min-height: 52px; border-radius: 14px; font-size: 15px; font-weight: 700;
+  box-shadow: 0 10px 24px rgba(30,123,52,.24);
+}
+.sale-success-close:hover { transform: translateY(-1px); }
+@keyframes sale-success-pop {
+  from { opacity: 0; transform: scale(.86) translateY(24px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes sale-ring-pop {
+  from { transform: scale(.6); opacity: .4; }
+  to { transform: scale(1); opacity: 1; }
+}
+@keyframes sale-confetti-fall {
+  0% { transform: translateY(0) rotate(0deg) translateX(0); opacity: .95; }
+  100% { transform: translateY(110vh) rotate(720deg) translateX(40px); opacity: 0; }
+}
+@media (max-width: 520px) {
+  .sale-celebration-card { padding: 32px 20px 24px; border-radius: 24px; }
+  .sale-success-detail { padding: 14px 14px; }
+  .sale-success-detail.total strong { font-size: 21px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sale-celebration-card, .sale-confetti i, .sale-success-icon-ring { animation: none !important; }
+  .sale-confetti i { display: none; }
+}
+
