@@ -1,5 +1,10 @@
 # Changelog
 
+## Función adicional 4 — Música ambiental suave
+
+- Añadidos controles de música instrumental ambiental con volumen bajo por defecto, pausa y silencio.
+- Persistidas las preferencias y gestionada la reproducción tras la primera interacción del usuario.
+
 ## MODIFICACIÓN 29 — Supabase Auth
 
 - Migrado el inicio de sesión, registro, sesión, recuperación y cambio de contraseña a Supabase Auth.
