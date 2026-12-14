@@ -31,17 +31,26 @@ test('cada estrategia declara un tipo y ejecuta únicamente su propia consulta',
   }
 });
 
-test('estrategias de ventas y caja preservan filtros de fecha y el día final inclusivo', async () => {
+test('estrategias de ventas y caja filtran por días comerciales de Lima con el día final inclusivo', async () => {
   for (const strategy of [strategies[0], strategies[3]]) {
     let captured;
     await strategy.generate({ from: '2026-01-02', to: '2026-01-09' }, async (sql, params) => {
       captured = { sql, params };
       return { rows: [] };
     });
-    assert.deepEqual(captured.params, ['2026-01-02', '2026-01-09']);
-    assert.match(captured.sql, />= \$1::date/);
-    assert.match(captured.sql, /< \(\$2::date \+ INTERVAL '1 day'\)/);
+    // 02/01 00:00 Lima = 02/01 05:00 UTC; el 09/01 se incluye completo hasta 10/01 05:00 UTC.
+    assert.deepEqual(captured.params, ['2026-01-02 05:00:00', '2026-01-10 05:00:00']);
+    assert.match(captured.sql, />= \$1::timestamp/);
+    assert.match(captured.sql, /< \$2::timestamp/);
   }
+  await assert.rejects(
+    strategies[0].generate({ from: '2026-02-30' }, async () => ({ rows: [] })),
+    (error) => error.status === 422 && error.code === 'INVALID_DATE_FILTER',
+  );
+  await assert.rejects(
+    strategies[3].generate({ from: '2026-01-09', to: '2026-01-02' }, async () => ({ rows: [] })),
+    (error) => error.status === 422,
+  );
 });
 
 test('servicio despacha por registro, registra historial y conserva el contrato de respuesta', async () => {
@@ -119,7 +128,7 @@ test('exportación CSV conserva filtros, escapa celdas y registra una sola ejecu
   assert.equal(rows[0].formula, original, 'no altera el objeto recibido ni los datos de origen');
   assert.equal(calls.length, 2);
   assert.match(calls[1].sql, /INSERT INTO reporte/);
-  assert.deepEqual(calls[0].params, ['2026-01-01']);
+  assert.deepEqual(calls[0].params, ['2026-01-01 05:00:00']);
 });
 
 test('exportación CSV deshabilitada rechaza sin consultar reportes ni insertar historial', async () => {

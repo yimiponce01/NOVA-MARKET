@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { report } from '../../src/services/admin.service.js';
+import { businessDate } from '../../src/utils/business-time.js';
 
 const { Pool } = pg;
 const databaseUrl = process.env.DATABASE_URL;
@@ -18,9 +19,11 @@ assert.equal(decodeURIComponent(connection.username), 'nova_market_test_user', '
 const pool = new Pool({ connectionString: databaseUrl, max: 1 });
 const backendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const migrationsDir = path.join(backendRoot, 'database', 'migrations');
-const dateKey = (value) => value instanceof Date
-  ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
-  : String(value).slice(0, 10);
+// Día comercial de Lima: los TIMESTAMP se leen como UTC y las DATE como texto.
+const dateKey = (value) => value instanceof Date ? businessDate(value) : String(value).slice(0, 10);
+// Las fixtures se escriben como hora de Lima y se guardan como hora UTC, igual que NOW() en una sesión UTC.
+const limaToUtc = (local) => new Date(Date.parse(`${local.replace(' ', 'T')}Z`) + 5 * 3600_000)
+  .toISOString().slice(0, 19).replace('T', ' ');
 
 async function applyMigrations() {
   await pool.query(`CREATE TABLE IF NOT EXISTS schema_migration (
@@ -36,6 +39,14 @@ async function applyMigrations() {
     '004_sales_payment_idempotency.sql',
     '005_sale_creation_idempotency.sql',
     '006_customer_birthdays.sql',
+    '007_local_auth_profile_link.sql',
+    '008_api_privileges_hardening.sql',
+    '009_performance_indexes.sql',
+    // 010 crea el esquema de lotes que usan el generador y los clientes; 011 es el índice de fidelización.
+    '010_demo_data_batches.sql',
+    '011_customer_loyalty_index.sql',
+    // 012 registra los hitos de fidelidad ya celebrados (identificación en el POS).
+    '012_customer_loyalty_milestones.sql',
   ];
   for (const name of files) {
     const exists = await pool.query('SELECT 1 FROM schema_migration WHERE nombre=$1', [name]);
@@ -112,7 +123,7 @@ async function seedReportFixtures(client) {
     await client.query(
       `INSERT INTO cierre_caja(id_caja,id_usuario,fecha_apertura,fecha_cierre,monto_inicial,estado)
        VALUES ($1,$2,$3,$4,0,'CERRADA')`,
-      [cashIds[key], userId, openedAt, closedAt],
+      [cashIds[key], userId, limaToUtc(openedAt), limaToUtc(closedAt)],
     );
   }
 
@@ -120,7 +131,7 @@ async function seedReportFixtures(client) {
     const saleId = (await client.query(
       `INSERT INTO venta(id_usuario,id_caja,fecha_hora,total,estado)
        VALUES ($1,$2,$3,$4,$5) RETURNING id_venta`,
-      [userId, cashRegisterId, date, total, status],
+      [userId, cashRegisterId, limaToUtc(date), total, status],
     )).rows[0].id_venta;
     for (const [productKey, quantity, subtotal] of items) {
       await client.query(

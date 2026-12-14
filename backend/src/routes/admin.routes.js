@@ -27,6 +27,18 @@ admin.get('/configuracion', authenticate, authorize('ADMINISTRADOR'), asyncHandl
 admin.put('/configuracion', authenticate, authorize('ADMINISTRADOR'), validate(z.record(z.union([z.string(), z.number()]))), asyncHandler(async (req, res) =>
   ok(res, await service.updateConfiguration(req.body, { userId: req.user.sub, ip: req.ip }), 'Configuración actualizada.')));
 admin.get('/auditoria', authenticate, authorize('ADMINISTRADOR'), asyncHandler(async (req, res) => ok(res, await service.listAudit(req.query), 'Auditoría consultada.')));
+// Historial de reportes: se registra antes de /reportes/:tipo para que "historial" no se tome como tipo.
+const reportHistorySchema = z.object({
+  type: z.string().trim().toUpperCase().pipe(z.enum(service.REPORT_HISTORY_TYPES)).optional(),
+  userId: z.coerce.number().int().positive().optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  order: z.enum(['asc', 'desc']).default('desc'),
+}).strict();
+admin.get('/reportes/historial', authenticate, authorize('ADMINISTRADOR'), validate(reportHistorySchema, 'query'), asyncHandler(async (req, res) =>
+  ok(res, await service.listReportHistory(req.query), 'Historial de reportes consultado.')));
 admin.get('/reportes/:tipo/export', authenticate, authorize('ADMINISTRADOR'), asyncHandler(async (req, res) => {
   const exported = await service.exportReportCsv(req.params.tipo, req.query, req.user.sub);
   res.setHeader('Content-Type', exported.contentType);

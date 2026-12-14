@@ -3,19 +3,35 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { env } from '../config/env.js';
 import { query, transaction } from '../config/database.js';
+import { businessDate, businessHourSql, businessRangeUtc, pushBusinessRange } from '../utils/business-time.js';
 import { AppError } from '../utils/AppError.js';
 import { audit } from './audit.service.js';
 import { SalesReportStrategy } from './reports/sales-report.strategy.js';
 import { ProductsReportStrategy } from './reports/products-report.strategy.js';
 import { InventoryReportStrategy } from './reports/inventory-report.strategy.js';
 import { CashReportStrategy } from './reports/cash-report.strategy.js';
+import { ReportStrategy } from './reports/report-strategy.contract.js';
+import { SummaryReportStrategy } from './reports/summary-report.strategy.js';
+import { TemporalReportStrategy } from './reports/temporal-report.strategy.js';
+import { CategoryReportStrategy } from './reports/category-report.strategy.js';
+import { ProductAnalysisReportStrategy } from './reports/product-analysis-report.strategy.js';
+import { DemandInventoryReportStrategy } from './reports/demand-inventory-report.strategy.js';
+import { YearOverYearReportStrategy } from './reports/year-over-year-report.strategy.js';
 
 const reportStrategies = new Map([
   ['ventas', new SalesReportStrategy()],
   ['productos', new ProductsReportStrategy()],
   ['inventario', new InventoryReportStrategy()],
   ['caja', new CashReportStrategy()],
+  // Análisis: reportes interactivos que no registran cada consulta en reporte.
+  ['resumen', new SummaryReportStrategy()],
+  ['temporal', new TemporalReportStrategy()],
+  ['categorias', new CategoryReportStrategy()],
+  ['productos-analisis', new ProductAnalysisReportStrategy()],
+  ['demanda-inventario', new DemandInventoryReportStrategy()],
+  ['interanual', new YearOverYearReportStrategy()],
 ]);
+export const REPORT_TYPES = Object.freeze([...reportStrategies.keys()]);
 const reportColumns = new Map([
   ['ventas', ['date', 'transactions', 'units', 'total']],
   ['productos', ['id', 'product', 'units', 'total']],
@@ -129,8 +145,7 @@ export async function listAudit(filters) {
   const where = ['1=1'];
   if (filters.userId) { params.push(filters.userId); where.push(`a.id_usuario=$${params.length}`); }
   if (filters.action) { params.push(filters.action); where.push(`a.accion=$${params.length}`); }
-  if (filters.from) { params.push(filters.from); where.push(`a.fecha_hora >= $${params.length}`); }
-  if (filters.to) { params.push(filters.to); where.push(`a.fecha_hora < ($${params.length}::date + INTERVAL '1 day')`); }
+  pushBusinessRange(where, params, 'a.fecha_hora', filters);
   const result = await query(`SELECT a.id_auditoria AS id,a.accion AS action,a.fecha_hora AS date,
     a.descripcion AS description,a.ip,COALESCE(u.usuario,'sistema') AS username
     FROM auditoria a LEFT JOIN usuario u ON u.id_usuario=a.id_usuario
@@ -138,14 +153,56 @@ export async function listAudit(filters) {
   return result.rows;
 }
 
-export async function report(type, filters, userId, queryExecutor = query) {
+/** Tipos que pueden figurar en reporte.tipo (el tipo de la estrategia en mayúsculas). */
+export const REPORT_HISTORY_TYPES = Object.freeze(REPORT_TYPES.map((type) => type.toUpperCase()));
+
+/**
+ * Historial de reportes generados (tabla reporte), paginado.
+ * filters: { type?, userId?, from?, to?, page, pageSize, order: 'asc'|'desc' } ya validados por la ruta;
+ * from/to son días comerciales de Lima (fecha_generacion guarda hora UTC).
+ */
+export async function listReportHistory(filters) {
+  const params = [];
+  const where = ['1=1'];
+  if (filters.type) { params.push(filters.type); where.push(`r.tipo=$${params.length}`); }
+  if (filters.userId) { params.push(filters.userId); where.push(`r.id_usuario=$${params.length}`); }
+  pushBusinessRange(where, params, 'r.fecha_generacion', filters);
+  const direction = filters.order === 'asc' ? 'ASC' : 'DESC';
+  const total = Number((await query(`SELECT COUNT(*) AS total FROM reporte r WHERE ${where.join(' AND ')}`, params)).rows[0].total);
+  const offset = (filters.page - 1) * filters.pageSize;
+  const rows = await query(`SELECT r.id_reporte AS id,r.tipo AS type,r.nombre AS name,r.descripcion AS description,
+    r.estado AS status,r.fecha_generacion AS "generatedAt",r.id_usuario AS "userId",u.usuario AS username
+    FROM reporte r LEFT JOIN usuario u ON u.id_usuario=r.id_usuario
+    WHERE ${where.join(' AND ')}
+    ORDER BY r.fecha_generacion ${direction}, r.id_reporte ${direction}
+    LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, filters.pageSize, offset]);
+  return {
+    rows: rows.rows,
+    page: filters.page,
+    pageSize: filters.pageSize,
+    total,
+    totalPages: Math.ceil(total / filters.pageSize),
+    order: direction.toLowerCase(),
+  };
+}
+
+/**
+ * Genera un reporte con su estrategia. Las cuatro estrategias originales
+ * registran cada generación en reporte; las de análisis solo registran cuando
+ * se exportan (record: true), para no llenar el historial con consultas
+ * interactivas.
+ */
+export async function report(type, filters, userId, queryExecutor = query, { record, now = new Date() } = {}) {
   const strategy = reportStrategies.get(type);
   if (!strategy) throw new AppError('Tipo de reporte no válido.', 404, 'REPORT_NOT_FOUND');
 
-  const rows = await strategy.generate(filters, queryExecutor);
-  await queryExecutor(`INSERT INTO reporte(id_usuario,nombre,tipo,descripcion) VALUES ($1,$2,$3,$4)`,
-    [userId, `Reporte de ${type}`, type.toUpperCase(), `Registros generados: ${rows.length}`]);
-  return { type, generatedAt: new Date().toISOString(), rows };
+  const { rows, ...extra } = ReportStrategy.normalize(await strategy.generate(filters, queryExecutor, { now }));
+  if (record ?? strategy.recordsHistory) {
+    // reporte.tipo es VARCHAR(20): 'PRODUCTOS-ANALISIS' y 'DEMANDA-INVENTARIO' caben.
+    await queryExecutor(`INSERT INTO reporte(id_usuario,nombre,tipo,descripcion) VALUES ($1,$2,$3,$4)`,
+      [userId, `Reporte de ${type}`, type.toUpperCase(), `Registros generados: ${rows.length}`]);
+  }
+  return { type, generatedAt: new Date().toISOString(), ...extra, rows };
 }
 
 function csvCell(value) {
@@ -165,14 +222,17 @@ export async function exportReportCsv(type, filters, userId, {
   }
   // Reuse the report operation so its filters, strategy, and one history insert
   // remain the same for JSON and CSV exports.
-  const generated = await report(type, filters, userId, queryExecutor);
+  const generated = await report(type, filters, userId, queryExecutor, { record: true });
   const rows = generated.rows;
   const columns = rows.length ? Object.keys(rows[0]) : reportColumns.get(type) || [];
   const csv = columns.length
     ? [columns.map(csvCell).join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n')
     : '';
   return {
-    filename: `reporte-${type}.csv`,
+    // Los análisis indican el periodo en el nombre del archivo.
+    filename: generated.filters?.from && generated.filters?.to
+      ? `reporte-${type}-${generated.filters.from}_${generated.filters.to}.csv`
+      : generated.filters?.date ? `reporte-${type}-${generated.filters.date}.csv` : `reporte-${type}.csv`,
     contentType: 'text/csv; charset=utf-8',
     csv,
     rowCount: rows.length,
@@ -234,13 +294,21 @@ export async function restoreBackup(id, confirmation, actor) {
   return { id, status: 'RESTAURADO' };
 }
 
-export async function dashboardSummary() {
+export async function dashboardSummary({ now = new Date() } = {}) {
+  // "Hoy" es el día comercial de Lima, no el día UTC del servidor.
+  // Los indicadores consideran todos los registros como un único conjunto.
+  const today = businessDate(now);
+  const { start, end } = businessRangeUtc({ from: today, to: today });
+  const saleHour = businessHourSql('fecha_hora');
   const [sales, boxes, alerts, hours, recent] = await Promise.all([
-    query(`SELECT COUNT(*)::int AS transactions,COALESCE(SUM(total),0) AS total FROM venta WHERE estado='PAGADA' AND fecha_hora::date=CURRENT_DATE`),
+    query(`SELECT COUNT(*)::int AS transactions,COALESCE(SUM(total),0) AS total FROM venta
+      WHERE estado='PAGADA' AND fecha_hora >= $1::timestamp AND fecha_hora < $2::timestamp`, [start, end]),
     query(`SELECT COUNT(*)::int AS open FROM cierre_caja WHERE estado='ABIERTA'`),
-    query(`SELECT COUNT(*)::int AS total FROM alerta_stock WHERE estado='PENDIENTE'`),
-    query(`SELECT EXTRACT(HOUR FROM fecha_hora)::int AS hour,COALESCE(SUM(total),0) AS total
-      FROM venta WHERE estado='PAGADA' AND fecha_hora::date=CURRENT_DATE GROUP BY hour ORDER BY hour`),
+    query(`SELECT COUNT(*)::int AS total FROM alerta_stock a
+      WHERE a.estado='PENDIENTE'`),
+    query(`SELECT ${saleHour}::int AS hour,COALESCE(SUM(total),0) AS total
+      FROM venta WHERE estado='PAGADA' AND fecha_hora >= $1::timestamp AND fecha_hora < $2::timestamp
+      GROUP BY ${saleHour} ORDER BY 1`, [start, end]),
     query(`SELECT accion AS action,descripcion AS description,fecha_hora AS date FROM auditoria ORDER BY fecha_hora DESC LIMIT 6`),
   ]);
   return {
