@@ -244,6 +244,7 @@ export default function PosPage() {
     // Desbloquea el audio dentro del gesto del usuario para el timbre posterior a los await.
     if (!prefersReducedMotion()) primeSaleAudio(saleAudioCtxRef);
     setBusy(true);
+    let loyaltyChecked = false; // una sola comprobación de fidelidad por cobro
     try {
       let current = sale;
       if (current.status === 'EN_PROCESO' && current.pending > 0.001) {
@@ -282,16 +283,20 @@ export default function PosPage() {
       const issuedType = receipt.type || receipt.tipo || receiptType;
       notify(`Venta confirmada. ${issuedType === 'FACTURA' ? 'Factura' : 'Boleta'} ${receipt.serie}-${receipt.numero} generada localmente.`);
       notifyDataChanged('ventas');
+      // La venta pagada puede completar un nuevo hito de fidelidad. Se comprueba antes de recargar
+      // el catálogo: un fallo de esa recarga no debe impedir la celebración.
+      if (associatedDni) { loyaltyChecked = true; checkLoyaltyAfterSale(associatedDni); }
       const catalog = await api('/productos'); setProducts(catalog);
       setRecoveryError('');
-      // La venta pagada puede completar un nuevo hito de fidelidad.
-      if (associatedDni) checkLoyaltyAfterSale(associatedDni);
     } catch (error) {
       try {
         const current = await api(`/ventas/${sale.id}`);
         saveSale(current);
       if (current.receipt) {
+          const recoveredDni = identified && identified.dni === client.dni ? identified.dni : null;
           showReceiptPrint(current.receipt, current.total, { celebrate: true });
+          // La respuesta se perdió, pero la venta quedó pagada: también puede completar un hito.
+          if (recoveredDni && !loyaltyChecked) checkLoyaltyAfterSale(recoveredDni);
           clearSale(current.id);
           setReceived(''); setReceiptType('BOLETA'); setClient({ name: '', dni: '', ruc: '' }); setClientConsent(false); setIdentified(null);
           notify(`La venta ya estaba completada con comprobante ${current.receipt.serie}-${current.receipt.numero}.`);

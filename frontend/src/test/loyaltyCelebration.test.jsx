@@ -261,4 +261,99 @@ describe('POS: un nuevo hito tras una compra pagada', () => {
     const confirm = apiMock.mock.calls.find(([path]) => path === '/ventas/81/confirmar');
     expect(confirm[1]).toEqual({ method: 'POST', body: { customerId: 5 } });
   });
+
+  // Venta 499 -> 500 con fallos controlados después de que la venta quedó pagada.
+  const sale500 = ({ catalogFailsAfterSale = false, confirmResponseLost = false } = {}) => {
+    const total = 9.5;
+    const receipt = { type: 'BOLETA', serie: 'B001', numero: '00000500' };
+    const draft = (overrides = {}) => ({ id: 82, status: 'EN_PROCESO', total, paid: 0, pending: total, taxable: 8.05, tax: 1.45,
+      items: [{ id: 1, productId: 1, nombre: 'Aceite', code: 'A2', quantity: 1, price: total, subtotal: total }], receipt: null, ...overrides });
+    const customer = { id: 6, name: 'Casi Quinientos', dni: '70000500' };
+    const state = { paid: false, confirmed: false, identifyBodies: [] };
+    apiMock.mockImplementation(async (path, options = {}) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') {
+        if (catalogFailsAfterSale && state.confirmed) throw new Error('Catálogo no disponible');
+        return [{ id: 1, code: 'A2', name: 'Aceite', price: total, stock: 4, status: 'DISPONIBLE' }];
+      }
+      if (path === '/clientes/identificar') {
+        state.identifyBodies.push(options.body);
+        return state.confirmed
+          ? { status: 'IDENTIFIED', customer, birthday: false, celebrated: false, loyalty: loyalty({ purchases: 500, nextMilestone: { threshold: 1000, title: 'Cliente legendario', remaining: 500 }, celebrated: true }) }
+          : { status: 'IDENTIFIED', customer, birthday: false, celebrated: false,
+            loyalty: { purchases: 499, milestone: null, nextMilestone: { threshold: 500, title: 'Cliente más fiel', remaining: 1 }, celebrated: false, recognized: false } };
+      }
+      if (path === '/ventas' && options.method === 'POST') return draft({ items: [] });
+      if (path === '/ventas/82/items') return draft();
+      if (path === '/ventas/82/pagos') { state.paid = true; return { id: 2 }; }
+      if (path === '/ventas/82/confirmar') {
+        state.confirmed = true;
+        if (confirmResponseLost) throw new Error('Se perdió la respuesta');
+        return draft({ status: 'PAGADA', paid: total, pending: 0, receipt });
+      }
+      if (path === '/ventas/82') return state.confirmed
+        ? draft({ status: 'PAGADA', paid: total, pending: 0, receipt })
+        : draft({ paid: state.paid ? total : 0, pending: state.paid ? 0 : total });
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+    return state;
+  };
+  const sellTo500 = async () => {
+    render(<PosPage />);
+    fireEvent.change(await screen.findByLabelText('DNI del cliente'), { target: { value: '70000500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar cliente' }));
+    expect(await screen.findByText('Cliente identificado: Casi Quinientos. Compras acumuladas: 499. Faltan 1 para «Cliente más fiel».')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.change(await screen.findByPlaceholderText(/escanea o escribe/i), { target: { value: 'Aceite' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Aceite/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Cobrar ahora/ }));
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /Confirmar y emitir boleta/ })); });
+    const saleDialog = await screen.findByRole('dialog', { name: /venta completada con éxito/i });
+    fireEvent.click(within(saleDialog).getByRole('button', { name: 'Continuar' }));
+  };
+
+  it('la compra 500 lanza la celebración aunque falle la recarga del catálogo posterior a la venta', async () => {
+    const state = sale500({ catalogFailsAfterSale: true });
+    await sellTo500();
+    expect(await screen.findByRole('heading', { name: '¡ERES NUESTRO CLIENTE MÁS FIEL!' })).toBeInTheDocument();
+    expect(text(screen.getByText(/^Hito/))).toBe('Hito 500 · Cliente más fiel');
+    expect(audios.map((audio) => audio.src)).toContain('/audio/fidelidad.mp3');
+    expect(state.identifyBodies).toEqual([{ dni: '70000500', consent: false }, { dni: '70000500', consent: false }]);
+  });
+
+  it('la compra 500 cuya respuesta se perdió también lanza la celebración al recuperarla', async () => {
+    const state = sale500({ confirmResponseLost: true });
+    await sellTo500();
+    expect(await screen.findByRole('heading', { name: '¡ERES NUESTRO CLIENTE MÁS FIEL!' })).toBeInTheDocument();
+    expect(state.identifyBodies).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar y continuar con la venta' }));
+    expect(await screen.findAllByText('Comprobante generado')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('la celebración de un cliente no aparece al consultar a otro cliente', async () => {
+    let call = 0;
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [];
+      if (path === '/clientes/identificar') {
+        call += 1;
+        return call === 1
+          ? { status: 'IDENTIFIED', customer: christian, birthday: false, celebrated: false, loyalty: loyalty() }
+          : { status: 'IDENTIFIED', customer: { id: 11, name: 'Otra Clienta', dni: '70000011' }, birthday: false, celebrated: false,
+            loyalty: { purchases: 12, milestone: null, nextMilestone: { threshold: 500, title: 'Cliente más fiel', remaining: 488 }, celebrated: false, recognized: false } };
+      }
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+    render(<PosPage />);
+    fireEvent.change(await screen.findByLabelText('DNI del cliente'), { target: { value: '79898999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar cliente' }));
+    expect(await screen.findByRole('heading', { name: '¡ERES NUESTRO CLIENTE MÁS FIEL!' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar y continuar con la venta' }));
+    fireEvent.change(screen.getByLabelText('DNI del cliente'), { target: { value: '70000011' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar cliente' }));
+    expect(await screen.findByText('Cliente identificado: Otra Clienta. Compras acumuladas: 12. Faltan 488 para «Cliente más fiel».')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(audios).toHaveLength(1);
+  });
 });
