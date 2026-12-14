@@ -1,0 +1,227 @@
+# Informe final de recuperación e integración — NOVA MARKET
+
+Fecha: 14 de diciembre de 2026 · Rama de trabajo: `integracion/main-estable` (`fae4a2b`, más el commit de este informe) · Base: `0ec23e1`
+
+**Estado general: integrado y verificado en local, todavía no listo para declarar `main` estable.** El código integra todas las funcionalidades y sus pruebas pasan, salvo los 4 tests de Scrall, que fallan a propósito hasta tener evidencia del contrato real. Para cerrar faltan cuatro cosas, todas con decisión o autorización pendiente:
+
+1. Aplicar la migración 013 a la base principal (5433) y a la base de pruebas (55432).
+2. Ejecutar los 6 validadores PostgreSQL que dependen de esa base de pruebas.
+3. Verificar Supabase remoto.
+4. Hacer una revisión visual en un navegador real.
+
+Cada resultado indica si se ejecutó en esta sesión o si es histórico.
+
+---
+
+## 1. Estado inicial
+
+| Elemento | Situación al empezar |
+|---|---|
+| Git | `main` en `0ec23e1`, 1 commit por delante y 2 por detrás de `origin/main` (`714b3ef` animación del comprobante, `7b776ad` merge). Base común `b6520b1`. |
+| Árbol de trabajo | Unos 33 archivos modificados y 44 sin seguimiento. Parte del backend (reportes, clientes, fidelidad, historial, runner de migraciones) **solo existía en `stash@{0}`**. Además había archivos con codificación dañada, un archivo vacío y versiones antiguas. |
+| Stashes | `stash@{0}` (reportes y fidelización) y `stash@{1}` (pre-integración del 11/12). |
+| Pruebas (históricas) | Backend 155, frontend 69. |
+| Ramas pendientes | `origin/main`, `origin/feat/tema-claro-oscuro`, `origin/feature/celebracion-venta`, `origin/feature/musica-ambiental`. |
+
+Antes de las correcciones de esta fase: backend 160/164 (4 de Scrall), frontend 75/75, 10/10 validadores PostgreSQL con el esquema 001–012 y E2E D1 42 PASS / 5 FAIL, D2 46, D3 38, D4 31 y D5 55 con 6 hallazgos.
+
+## 2. Hallazgos y correcciones
+
+| # | Hallazgo | Causa comprobada | Corrección | Evidencia |
+|---|---|---|---|---|
+| H1 | Una venta cobrada que pierde la carrera por el stock queda EN_PROCESO con su pago aprobado. Caja y reporte discrepan y no hay devolución. | La confirmación descuenta el stock al final. Si falla, el pago ya está aprobado y no había camino de salida. `cancelSale` rechaza ventas con pago. | `POST /api/ventas/:id/devolucion`: la registra el cajero dueño con su turno abierto o un ADMINISTRADOR, con motivo obligatorio (3–150 caracteres). Conserva el pago APROBADO, crea una fila en `devolucion_pago` (UNIQUE `id_pago`), deja la venta ANULADA y audita `VENTA_ANULADA_CON_DEVOLUCION`. El cierre de caja devuelve 409 `PAID_SALES_PENDING` mientras quede una venta cobrada sin confirmar. Un pago exige turno abierto (`CASH_NOT_OPEN`). El resumen y el reporte de caja muestran las devoluciones. En el POS: botón «Anular con devolución». **Solo efectivo**: no hay proveedor de pagos con reembolso. | Pruebas H1 en `integration.test.js`. E2E D5 con dos cajeros reales: cierre bloqueado; dos devoluciones simultáneas dan una 200 y otra 409 `SALE_ALREADY_REFUNDED`; pago conservado; cierre con diferencia 0; reporte con efectivo 0 y devolución 214,40. |
+| H2 | Los AJUSTE no indican si suman o restan. | `movimiento_inventario.cantidad` siempre es positiva y no tiene columna de signo. | Migración 013: columnas `direccion` (ENTRADA/SALIDA) y `stock_resultante`. Todas las escrituras las rellenan. La API expone `direction`, `signedQuantity` y `resultingStock`. Las filas antiguas se rellenan para INGRESO y SALIDA_VENTA; los AJUSTE antiguos quedan sin dirección (la base principal no tiene ninguno). | E2E D5: ENTRADA 2→17, SALIDA 4→13, SALIDA 13→10; el saldo se reconstruye con Σ `signedQuantity`. |
+| H3 | El stock inicial no generaba movimiento. | El alta escribía `inventario` sin kárdex. | Movimiento INGRESO/ENTRADA `APERTURA-<id>` al crear un producto con stock mayor que 0. | Pruebas H2/H3. E2E D5: «INGRESO ENTRADA 10 → saldo 10, ref APERTURA-18». |
+| H4 | Las categorías no se auditaban. | `catalog.service` no escribía en `auditoria`. | `CATEGORIA_CREADA` y `CATEGORIA_ACTUALIZADA` (con los cambios), en transacción y con el usuario y la IP. | Prueba H4. E2E D5 (alta y edición). |
+| H5 | No había endpoint del historial de reportes. | Solo se escribía en la tabla `reporte`. | `GET /api/reportes/historial` (solo ADMINISTRADOR): filtros `type`, `userId`, `from`, `to`, paginación (`pageSize` ≤ 100), orden y validación estricta (422). Índice `idx_reporte_fecha`. | Prueba H5. E2E D5: total, orden, filtros y páginas iguales a SQL; 403 para los 4 roles sin permiso; 401 sin token. |
+| H6 | No había SKU automático. | El código lo escribía siempre el usuario. | Si el código llega vacío, se genera `NM-000001`… con la secuencia `producto_sku_seq`, saltando los códigos ya usados. Los códigos manuales y existentes se conservan y la unicidad la garantiza UNIQUE. | Prueba H6. E2E D5: 7 SKU distintos, 5 de ellos en altas simultáneas; un SKU repetido a mano da 409. |
+| H7 | Un JWT inválido o revocado recibía 403 en lugar de 401. | GoTrue responde 403 con `error_code` `bad_jwt` o `session_not_found`, y el middleware solo trataba el 401. | Esos códigos se convierten en 401 `INVALID_TOKEN`; el resto de 403 sigue siendo `AUTH_IDENTITY_REJECTED`. | E2E D1 con GoTrue real: 47/0, incluida la sesión revocada. |
+| H8 | Los BIGINT llegaban como texto en unos endpoints y como número en otros. | node-pg devuelve `int8` como texto. | Parser global de `int8` a número, con `RangeError` si supera `Number.MAX_SAFE_INTEGER`. | `bigint-ids.test.js`. E2E D5: alta, detalle e historial devuelven `number`. |
+| H9 | Contrato de Scrall (`POST /v1/reniec/basico`) | Sin evidencia de una respuesta real. | **No se modificó.** Los 4 tests siguen fallando a propósito. Hay preparado un script de diagnóstico que captura solo nombres y tipos de las claves, pero no se ha ejecutado. | Pendiente. |
+
+## 3. Archivos modificados
+
+Desde `0ec23e1` hasta `fae4a2b`: **107 archivos (59 nuevos y 48 modificados), con 10.534 líneas añadidas y 248 eliminadas.** La lista exacta se obtiene con `git diff --name-status 0ec23e1 HEAD`.
+
+- **Backend:** configuración (`env-loader`, `env`, `app-config`, `database`), runner y migraciones 008–013, reportes y analítica, clientes, cumpleaños, fidelidad, historial y eliminación de ventas, `sale-refund.service.js`, caja, inventario, productos (SKU), catálogo (auditoría), autenticación y pruebas.
+- **Frontend:** POS (comprobante, devolución, celebraciones, pausa de la música), inventario (SKU), historial, tema oscuro, `SaleSuccessCelebration`, música ambiental y pruebas.
+- **Documentación y configuración:** `README.md`, `.gitignore`, `backend/.env.local.example`, `backend/.env.supabase.example`, `docs/musica-ambiental.md`, `CHANGELOG.md` y `supabase/`.
+
+Correcciones hechas en las pruebas, que no son cambios del producto:
+- Script E2E D1: el token «con la firma alterada» a veces no cambiaba ningún bit, porque solo tocaba los bits de relleno del último carácter base64url. Ocurría en el 25 % de los casos. Ahora invierte un byte real de la firma.
+- `validate-sale-deletion.mjs`: su pool no tenía manejador de errores y el desmontaje fallaba de forma intermitente. Usa ahora `attachPoolHandlers`, igual que producción.
+- `validate-migrations.mjs` y `validate-loyalty-milestones.mjs`: se actualizaron porque daban por hecho que la última migración era la 012.
+
+## 4. Migraciones nuevas
+
+| Migración | Propósito |
+|---|---|
+| 008–012 | Recuperadas de `stash@{0}`: privilegios de la API e RLS, índices, lotes DEMO, índice e hitos de fidelidad. |
+| **013 `traceability_refunds_sku`** (nueva) | Columnas `direccion` y `stock_resultante` con sus CHECK y su relleno; tabla `devolucion_pago` (RLS, sin privilegios para anon, authenticated ni service_role); secuencia `producto_sku_seq`; índice `idx_reporte_fecha`. Es **aditiva**: no borra ni reescribe datos de negocio, salvo el relleno de la dirección. |
+
+Todas tienen su checksum en `checksums.json`. La 013 está validada en PostgreSQL 17 (E2E) y en PostgreSQL 16 (`validate-migrations` y la instalación limpia).
+
+## 5. Resultados de las pruebas (ejecutadas en esta sesión)
+
+| Conjunto | Resultado | Notas |
+|---|---|---|
+| Backend `node --test` (pg-mem) | **168 PASS / 4 FAIL / 172** | Los 4 FAIL son los de Scrall (H9). Mismo resultado en la instalación limpia. |
+| Frontend Vitest | **113 PASS / 0 FAIL** (16 archivos) | Antes eran 75. Se añaden la cobertura del tema, la celebración, la música, la pausa de la música y la integración con el POS. Mismo resultado en la instalación limpia. |
+| Build de producción | **OK** | Aviso de bundle mayor de 500 kB (no es un error). `vite preview` sirve HTML, JS, CSS y MP3 con 200. |
+| E2E D1 Autenticación | **47 PASS / 0 FAIL** | Supabase Auth real (GoTrue v2.199) en local. |
+| E2E D2 POS y ventas | **46 / 0** | |
+| E2E D3 Historial y anulación | **38 / 0** | Con una espera real de 5 minutos. |
+| E2E D4 Fidelidad y cumpleaños | **31 / 0** | |
+| E2E D5 Reportes e inventario | **69 / 0 / 0 hallazgos** | Incluye H1–H6 y H8. |
+| `validate-migrations` (PG 16) | **PASS** | Bases desechables. |
+| `validate-analytics-migrations` | **PASS** | |
+| `validate-loyalty-milestones` | **PASS** | |
+| `validate-sale-deletion` | **PASS** (3 de 3 tras la corrección) | Antes, 1 fallo intermitente del desmontaje. |
+| `validate-demo-analytics` | **PASS** | |
+| `validate-reports`, `validate-products`, `validate-sale-idempotency`, `validate-birthday-concurrency`, `validate-business-time` y `validate-inventory-movement.s27` | **PENDIENTE** | Usan directamente `nova_market_test`, que no tiene la 013. Aplicarla requiere autorización. |
+| Instalación limpia | **OK** | Ver la sección 11. |
+| Revisión visual en un navegador real | **PENDIENTE** | No hay navegador disponible en esta sesión y Playwright no está en el proyecto. |
+
+Las fases D1–D5 se ejecutaron después de las correcciones del backend y antes de fusionar las ramas de frontend. Esas fusiones no tocan el backend.
+
+## 6. Comparación antes y después
+
+| | Antes | Después |
+|---|---|---|
+| Backend | 160/164 | 168/172 (+8 pruebas de los hallazgos; siguen los 4 de Scrall) |
+| Frontend | 75/75 | 113/113 |
+| E2E | D1 42/5, D5 55 + 6 hallazgos | D1 47/0, D5 69/0/0 |
+| Hallazgos abiertos | 9 | 1 (Scrall) |
+| Ramas integradas | 0 de 4 | 4 de 4 |
+
+## 7. Integración de `origin/main`
+
+Commit `4ce1092`. Hubo conflictos en `PosPage.jsx` y `posRecovery.test.jsx`, resueltos con la versión local, que ya incluía `ReceiptPrintAnimation`, sus mecanismos y las 6 pruebas del remoto (verificado una a una). `global.css` y el componente coinciden con el remoto. Se añadió `supabase/`, que no contiene secretos.
+
+## 8. Integración de las tres ramas
+
+| Rama | Commit | Resolución |
+|---|---|---|
+| `feat/tema-claro-oscuro` | `e53f2fd` | Se unieron `AppShell` (iconos del historial y del tema) y `global.css`. `supabase/config.jsonc` usa `site_url` en el puerto 5173 (el de Vite). Se añadieron variantes oscuras para 20 selectores locales con colores fijos, que habrían quedado ilegibles, y la prueba `themeCoverage.test.js`. |
+| `feature/celebracion-venta` | `e6e5322` | Un único punto de disparo (el comprobante devuelto por la API, una vez por comprobante). Una sola capa a pantalla completa, con prioridad cumpleaños > venta completada > fidelidad, y después la tarjeta del comprobante. El sonido de impresión suena al aparecer la tarjeta. Con movimiento reducido no hay audio. Se adaptaron 8 pruebas y ninguna perdió comprobaciones. |
+| `feature/musica-ambiental` | `d1dd72f` | `AppShell` con el tema y el proveedor de música. Nuevo `useAmbientMusicHold`: la música se pausa durante las celebraciones sin cambiar la preferencia y se reanuda solo si sonaba. Hay 5 pruebas nuevas, y una mutación confirmó que la de integración detecta el fallo. |
+
+## 9. Funcionalidades visuales verificadas
+
+Verificadas con pruebas de interfaz en jsdom, no en un navegador real:
+- tema claro y oscuro (interruptor, persistencia y cobertura de estilos);
+- animación del comprobante (al emitir, al recuperar y con la respuesta perdida; sin repetirse; con movimiento reducido; con fallo de audio);
+- celebración de venta (contenido, Escape, «Continuar», que no aparezca si el pago falla y que no se repita);
+- cumpleaños y fidelidad (orden y una sola capa);
+- música (sin inicio automático, volumen, silencio, persistencia, bloqueo de autoplay, liberación al desmontar y pausa durante las celebraciones).
+
+**Pendiente:** recorrido visual en un navegador real, que debe incluir contraste, aspecto en móvil y sonido audible.
+
+## 10. Estado de cada base de datos (solo lectura, en esta sesión)
+
+| Entorno | Versión | Migraciones aplicadas | Pendientes | RLS | Checksums |
+|---|---|---|---|---|---|
+| A. Supabase E2E local (`nova-market-e2e-integracion`, 17321/17322) | PG 17.12 | 001–013 (incluida la 003) | Ninguna | 28/28 tablas | Columna presente |
+| B. PostgreSQL principal (`nova-market-postgres`, 5433) | PG 16.16 | 001, 002, 004–012 (la 003 se omite, como corresponde) | **013** | 27/27 | 11 de 11 coinciden con el manifiesto |
+| C. Pruebas (`nova_market_test`, 55432) | PG 16.16 | 001, 002, 004–012 | **013** | 27/27 | Sin columna `checksum` (no se añadió, por decisión anterior) |
+| D. Supabase remoto | — | **No verificado** | — | — | — |
+
+Impacto de la 013 en la base principal, medido en solo lectura:
+- el relleno afecta a 18.762 filas (766 INGRESO y 17.996 SALIDA_VENTA; no hay AJUSTE);
+- no hay ventas cobradas sin confirmar, así que el bloqueo nuevo del cierre no afecta al turno abierto actual;
+- no hay códigos `NM-`, de modo que no habrá choques con el SKU automático;
+- **sin la 013, el código actual falla** en las altas de productos, los movimientos de inventario, el resumen y cierre de caja y las devoluciones.
+
+## 11. Supabase remoto
+
+**No se ha verificado.** No me conecté ni ejecuté nada sobre él, conforme a las reglas. Por la base principal y por el historial del proyecto, lo probable es que le falten la 012 y la 013, pero **no hay evidencia**. Para verificarlo hacen falta:
+1. tu autorización y las credenciales del proyecto, que nunca se imprimen;
+2. un respaldo verificable;
+3. `pnpm migrate:check --db-target=supabase` en solo lectura;
+4. revisar RLS, triggers y la 003.
+
+## 12. Instalación limpia (ejecutada en esta sesión)
+
+Se hizo un clon nuevo de la rama en `D:\NOVA-MARKET-instalacion-limpia`, sin ningún `.env` personal:
+1. `corepack.cmd pnpm install --frozen-lockfile` en el backend y el frontend: OK (pnpm 10.34.3, Node 24.19.0).
+2. Copia de las plantillas: `.env.example`, `.env.local.example` y `.env.supabase.example`. Las dos últimas **no estaban en Git** por la regla `.env.*` y ahora están versionadas.
+3. Pruebas: backend 168/172 (Scrall), frontend 113/113 y build OK.
+4. PostgreSQL 16 desechable en `127.0.0.1:17400` (en memoria, eliminado al terminar):
+   - `migrate:check` antes: 12 pendientes y la 003 omitida;
+   - `migrate:docker`: las 12 aplicadas;
+   - `migrate:check` después: ninguna pendiente y todos los hashes registrados;
+   - `pnpm seed`: OK.
+5. `pnpm start:docker`: `GET /api/health` responde 200 con `database: connected`; las rutas protegidas responden 401; el backend solo se conectó a `127.0.0.1:17400`.
+6. Observación: **incluso `migrate` exige una clave de Supabase con formato válido** (`sb_publishable_…` o un JWT). Con el marcador de la plantilla falla con un mensaje claro. Está documentado.
+
+## 13. Seguridad
+
+- Búsqueda de secretos en todos los archivos versionados de `HEAD`: solo aparecen datos ficticios de pruebas. No hay `.env`, `.pem` ni `.key` versionados. Los `.env` reales y `backend/certs/` siguen ignorados.
+- Autenticación y roles:
+  - E2E D1 verifica la matriz de 126 permisos y el 401 para tokens ausentes, inválidos, alterados, firmados con otro secreto, sin firma o revocados;
+  - un usuario inactivo recibe 403 `USER_INACTIVE`.
+- RLS está activa en todas las tablas de los tres entornos verificados; `devolucion_pago` no tiene privilegios para la Data API.
+- Trazabilidad financiera: devolución con usuario, turno, motivo y auditoría; el pago original se conserva.
+- Riesgos de configuración que siguen sin corregir en el código:
+  - el `backend/.env` personal apunta a la base principal y a Supabase remoto;
+  - los seeds solo se protegen con `NODE_ENV`;
+  - los validadores `.mjs` ejecutados directamente con `node` no pasan por la comprobación previa del destino.
+
+## 14. Commits locales (no se ha hecho push)
+
+```
+fae4a2b docs: instalación limpia, migraciones 012–013, nuevas funciones y plantillas de entorno
+d1dd72f merge: integra origin/feature/musica-ambiental con pausa durante las celebraciones
+e6e5322 merge: integra origin/feature/celebracion-venta sin solapar animaciones ni sonidos
+e53f2fd merge: integra origin/feat/tema-claro-oscuro con modo oscuro para los componentes locales
+4ce1092 merge: integra origin/main (animación del comprobante y plantilla Supabase)
+10a0974 feat(pos): animación del comprobante, devolución y SKU automático en la UI
+ba7c8af feat(frontend): historial de ventas y panel de analítica
+edb1bff fix: devolución trazable, kárdex completo, auditoría de categorías, SKU y JWT
+a2ca579 feat(ventas): historial de ventas y eliminación dentro de 5 minutos
+d2acb16 feat(clientes): identificación por DNI, cumpleaños y fidelización por hitos
+ed0a540 feat(reportes): estrategias de reportes, analítica y historial de reportes
+4e09df1 feat(db): entorno aislado, conexión PostgreSQL y migraciones 008–012 con runner
+```
+
+Los commits 4e09df1 a edb1bff agrupan el trabajo por área. Algunos archivos mezclan lo recuperado del stash con las correcciones, y cada mensaje indica qué hallazgos incluye. Solo se validó el estado final, no cada commit intermedio.
+
+## 15. Problemas pendientes
+
+1. **Scrall (H9):** 4 tests en rojo. Hace falta una respuesta real de `POST /v1/reniec/basico` con los datos personales ocultos.
+2. **Migración 013 en la base principal (5433)** y **en la base de pruebas (55432)**: necesita autorización y un respaldo previo.
+3. **6 validadores PostgreSQL** pendientes, que dependen del punto 2.
+4. **Supabase remoto:** sin verificar.
+5. **Revisión visual en un navegador real.**
+6. **`main` local** sigue en `0ec23e1`. La integración está en `integracion/main-estable`, 18 commits por delante y 0 por detrás, así que el avance sería rápido. No se ha hecho push.
+7. Los scripts E2E D1–D5 están fuera del repositorio, en el directorio temporal de la sesión. Para que otros puedan repetirlos habría que incorporarlos a `backend/tests/e2e/`.
+8. 3 archivos de respaldo sin seguimiento (`backend/sales.routes.stash-review.txt`, `backend/src/routes/sales.routes.before-history.js` y `ntent .srcconfigenv.js -Encoding utf8`): se conservan sin commitear.
+
+## 16. Riesgos conocidos
+
+- Desplegar el código sin aplicar la 013 rompe inventario, caja, productos y devoluciones.
+- `supabase/config.jsonc` usa los puertos 54321–54329, que en este equipo ya ocupa el stack `nova-market-auth-validation-20261211`. Ese archivo no se ha probado con `supabase start`.
+- La devolución solo admite EFECTIVO, porque no hay proveedor con reembolso.
+- `stock_resultante` queda vacío en los movimientos anteriores a la 013, y los AJUSTE anteriores quedan sin dirección.
+- Cambio de experiencia en el POS: la tarjeta del comprobante aparece después de cerrar la celebración.
+- En Windows, ejecutar las pruebas del frontend desde `d:\` en minúscula carga dos copias de React y hace fallar casi todo (documentado).
+- El bundle del frontend supera los 500 kB.
+
+## 17. Instalación y ejecución
+
+Las instrucciones completas están en el [README](README.md): «Preparacion inicial», «Selección de base de datos», migraciones y «Pruebas y build». Resumen:
+
+```powershell
+git clone <repositorio> D:\NOVA-MARKET
+Set-Location D:\NOVA-MARKET\backend
+corepack.cmd pnpm install --frozen-lockfile
+Copy-Item .env.example .env; Copy-Item .env.local.example .env.local   # completar valores propios
+corepack.cmd pnpm migrate:check; corepack.cmd pnpm migrate              # solo en una base propia, con respaldo
+corepack.cmd pnpm dev
+Set-Location D:\NOVA-MARKET\frontend
+corepack.cmd pnpm install --frozen-lockfile
+Copy-Item .env.example .env
+corepack.cmd pnpm dev
+```
+
+Estado de los respaldos: `respaldo/main-0ec23e1`, `respaldo/stash0` (`c55c1c9`) y `respaldo/stash1` (`31ed9b9`) están intactos, igual que `stash@{0}` y `stash@{1}`. Las copias de archivos están en `D:\NOVA-MARKET-respaldos\2026-12-14-fase2\` y el volcado E2E previo a la 013 en `D:\NOVA-MARKET-respaldos\2026-12-14-fase6-e2e\`.
