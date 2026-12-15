@@ -99,24 +99,15 @@ export function parseScrallCustomer(payload, requestedDni) {
   if (!payload || payload.message !== 'found data' || !payload.result || typeof payload.result !== 'object') {
     return null;
   }
-  const {
-      D_NUDNI: nuDni,
-      D_PRENOMBRES: preNombres,
-      D_APEPATERNO: apePaterno,
-      D_APEMATERNO: apeMaterno,
-      D_FENACIMIENTO: feNacimiento,
-    } = payload.result;
-
-    console.log('[SCRALL_VALIDACION]', {
-      dniType: typeof nuDni,
-      dniMatches: String(nuDni ?? '') === requestedDni,
-      nombresType: typeof preNombres,
-      nombresValidos: Boolean(cleanText(preNombres)),
-      paternoType: typeof apePaterno,
-      maternoType: typeof apeMaterno,
-      fechaType: typeof feNacimiento,
-      fechaFormatoValido: isValidDate(feNacimiento),
-    });
+  // Contrato oficial (https://scrall.net/apis/reniec_basico): nuDni, preNombres,
+  // apePaterno, apeMaterno y feNacimiento (AAAA-MM-DD). Se aceptan también los
+  // nombres D_* de una versión anterior del código. No se registra ningún dato.
+  const r = payload.result;
+  const nuDni = r.nuDni ?? r.D_NUDNI;
+  const preNombres = r.preNombres ?? r.D_PRENOMBRES;
+  const apePaterno = r.apePaterno ?? r.D_APEPATERNO;
+  const apeMaterno = r.apeMaterno ?? r.D_APEMATERNO;
+  const feNacimiento = r.feNacimiento ?? r.D_FENACIMIENTO;
 
   const nombres = cleanText(preNombres);
   const apellidoPaterno = cleanText(apePaterno);

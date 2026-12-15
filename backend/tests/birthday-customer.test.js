@@ -397,3 +397,19 @@ test('concurrencia real: alta simultánea del mismo DNI nuevo crea un solo clien
   assert.equal(database.customers.size, 1);
   assert.equal(results.filter((result) => result.celebrated).length, 1);
 });
+
+test('Scrall: contrato oficial y nombres D_* heredados; nunca escribe datos en la consola', () => {
+  const logs = [];
+  const original = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+  for (const level of Object.keys(original)) console[level] = (...args) => logs.push(args);
+  try {
+    const official = parseScrallCustomer({ message: 'found data', result: { digitoVerificacion: '5', nuDni: '12345678', preNombres: 'JUAN CARLOS', apePaterno: 'GARCIA', apeMaterno: 'LOPEZ', feNacimiento: '1990-05-15' } }, '12345678');
+    assert.deepEqual([official.dni, official.name, official.birthDate], ['12345678', 'JUAN CARLOS GARCIA LOPEZ', '1990-05-15']);
+    const legacy = parseScrallCustomer({ message: 'found data', result: { D_NUDNI: '12345678', D_PRENOMBRES: 'JUAN', D_APEPATERNO: 'GARCIA', D_APEMATERNO: 'LOPEZ', D_FENACIMIENTO: '1990-05-15' } }, '12345678');
+    assert.equal(legacy.name, 'JUAN GARCIA LOPEZ');
+    assert.equal(parseScrallCustomer({ message: 'not found data', result: {} }, '12345678'), null);
+  } finally {
+    Object.assign(console, original);
+  }
+  assert.equal(logs.length, 0, 'el parser no debe registrar datos personales');
+});
