@@ -34,11 +34,11 @@ export const supabaseAuth = {
 
   async signOut() {
     try {
-      const { error } = await supabase.auth.signOut();
-      if (error) {
-        await supabase.auth.signOut({ scope: 'local' });
-        throw error;
-      }
+      // scope 'local': cierra solo esta sesión. El valor por defecto ('global') revoca
+      // las sesiones de la cuenta en todos los dispositivos, y la cuenta del cajero
+      // se usa en varias cajas a la vez.
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw error;
     } finally {
       localStorage.removeItem('nova-supabase-auth');
       sessionStorage.removeItem('nova-auth-redirect');

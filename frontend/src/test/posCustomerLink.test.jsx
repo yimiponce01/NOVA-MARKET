@@ -26,7 +26,7 @@ function mockSaleFlow(confirmOptions) {
     if (path === '/ventas/71/pagos') { paid = true; return { id: 1 }; }
     if (path === '/ventas/71/confirmar') { confirmOptions.push(options); confirmed = true; return draft({ status: 'PAGADA', paid: total, pending: 0, customerId: options.body?.customerId ?? null }); }
     if (path === '/ventas/71') return draft({ paid: paid ? total : 0, pending: paid ? 0 : total, status: confirmed ? 'PAGADA' : 'EN_PROCESO' });
-    if (path === '/comprobantes') return { type: 'BOLETA', serie: 'B001', numero: '00000011' };
+    if (path === '/comprobantes') { confirmOptions.receipts?.push(options.body); return { type: 'BOLETA', serie: 'B001', numero: '00000011' }; }
     throw new Error(`Unexpected API call: ${path}`);
   });
 }
@@ -56,6 +56,21 @@ describe('asociación del cliente identificado con la venta', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Confirmar y emitir boleta/ }));
     await waitFor(() => expect(confirmOptions).toHaveLength(1));
     expect(confirmOptions[0]).toEqual({ method: 'POST', body: { customerId: 42 } });
+  });
+
+  it('el modal de pago y la boleta usan el nombre y DNI devueltos por «Consultar cliente»', async () => {
+    const confirmOptions = []; confirmOptions.receipts = [];
+    mockSaleFlow(confirmOptions);
+    render(<PosPage />);
+    fireEvent.change(await screen.findByLabelText('DNI del cliente'), { target: { value: '12345678' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar cliente' }));
+    await screen.findByText(/Cliente identificado: Ana Prueba/);
+    await sellOneItem();
+    expect(await screen.findByLabelText(/Nombre del cliente/)).toHaveValue('Ana Prueba');
+    expect(screen.getByLabelText(/DNI \(opcional, 8 dígitos\)/)).toHaveValue('12345678');
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar y emitir boleta/ }));
+    await waitFor(() => expect(confirmOptions.receipts).toHaveLength(1));
+    expect(confirmOptions.receipts[0].client).toMatchObject({ name: 'Ana Prueba', dni: '12345678' });
   });
 
   it('no envía customerId si el DNI se cambió después de identificar', async () => {
