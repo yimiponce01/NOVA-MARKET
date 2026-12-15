@@ -1252,6 +1252,57 @@ test('ajuste DEMO: suma solo al contador anual del cliente indicado, sin crear v
   assert.equal(await reports(), reportsBefore, 'el reporte financiero no cambia');
 });
 
+test('fidelidad 93 reales + 406 DEMO: listado, ficha y POS dan 499; solo una venta pagada llega a 500 y celebra una vez', async () => {
+  const { registerDemoAdjustment } = await import('../scripts/demo-purchase-adjustment.js');
+  const year = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric' }).format(new Date()));
+  const addCustomer = async (dni) => (await pool.query(`INSERT INTO cliente(nombre,apellido,dni,fecha_nacimiento) VALUES ('Meta','Quinientos',$1,$2) RETURNING id_cliente`,
+    [dni, new Date().getUTCMonth() === 1 ? '1991-08-20' : '1991-02-17'])).rows[0].id_cliente;
+  const customerId = await addCustomer('46670001');
+  const plainId = await addCustomer('46670002');
+  const cashierId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='mlopez'")).rows[0].id_usuario;
+  const insertSales = (id, count, status = 'PAGADA') => pool.query(`INSERT INTO venta(id_usuario,id_caja,id_cliente,total,estado,fecha_hora) VALUES ${
+    Array.from({ length: count }, (_, index) => `(${cashierId},1,${id},10.00,'${status}','${year}-03-01 15:00:00'::timestamp + interval '${index} minutes')`).join(',')}`);
+  const admin = async (path) => (await request(app).get(path).set(auth(tokens.admin))).body.data;
+  const consult = async (dni = '46670001') => (await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni })).body.data.loyalty;
+  const totals = async () => {
+    const [detail, list, pos] = [await admin(`/api/clientes/${customerId}`), await admin('/api/clientes?q=46670001'), await consult()];
+    return { list: list.rows[0].stats.yearPurchases, detail: detail.loyalty.purchases, pos: pos.purchases, celebrated: pos.celebrated, registered: pos.registeredPurchases, demo: pos.demoAdjustment };
+  };
+  const all = (value, registered, celebrated) => ({ list: value, detail: value, pos: value, celebrated, registered, demo: 406 });
+  try {
+    await insertSales(customerId, 93);
+    await insertSales(plainId, 2);
+    await registerDemoAdjustment(pool, { customerId, dni: '46670001', year, quantity: 406, date: `${year}-12-15`, reason: 'DEMO/FICTICIO: prueba' });
+    assert.deepEqual(await totals(), all(499, 93, false));
+
+    // Ventas anuladas o sin terminar: no cuentan ni celebran.
+    await insertSales(customerId, 1, 'ANULADA');
+    await insertSales(customerId, 1, 'EN_PROCESO');
+    assert.deepEqual(await totals(), all(499, 93, false));
+
+    // Venta real completa por la API: 500 y una sola celebración.
+    assert.equal((await paidSale({ customerId })).status, 200);
+    assert.deepEqual(await totals(), all(500, 94, true));
+    assert.deepEqual(await totals(), all(500, 94, false), 'recargar o volver a consultar no la repite');
+    assert.equal((await paidSale({ customerId })).status, 200);
+    assert.deepEqual(await totals(), all(501, 95, false), 'las compras siguientes suman sin repetirla');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM reconocimiento_fidelidad WHERE id_cliente=$1', [customerId])).rows[0].n, 1);
+
+    // Historial e importe: solo ventas reales. Cliente sin ajuste: sin cambios ni campos DEMO.
+    const history = await admin(`/api/clientes/${customerId}/compras`);
+    assert.equal(history.paid, 95);
+    const plain = await consult('46670002');
+    assert.equal(plain.purchases, 2);
+    assert.equal('demoAdjustment' in plain, false);
+    assert.equal((await admin(`/api/clientes/${plainId}`)).stats.yearPurchases, 2);
+  } finally {
+    await pool.query('DELETE FROM reconocimiento_fidelidad WHERE id_cliente=$1', [customerId]);
+    await pool.query('UPDATE venta SET id_cliente=NULL WHERE id_cliente IN ($1,$2)', [customerId, plainId]);
+    await pool.query("DELETE FROM venta WHERE id_cliente IS NULL AND fecha_hora >= $1::timestamp AND fecha_hora < $2::timestamp AND total = 10.00", [`${year}-03-01 00:00:00`, `${year}-03-02 00:00:00`]);
+    await pool.query('DELETE FROM ajuste_compras_demo WHERE id_cliente=$1', [customerId]);
+  }
+});
+
 test('historial de ventas: filtros, detalle con cliente, alcance por cajero y separación DEMO', async () => {
   const customerId = (await pool.query(`INSERT INTO cliente(nombre,apellido,dni) VALUES ('Mario','Historial Dos','47778889') RETURNING id_cliente`)).rows[0].id_cliente;
   const sale = await paidSale({ customerId });

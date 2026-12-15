@@ -25,6 +25,17 @@ function yearRange(year) {
   return businessRangeUtc({ from: `${year}-01-01`, to: `${year}-12-31` });
 }
 
+/**
+ * Única fórmula del contador de fidelidad: compras registradas + ajuste DEMO.
+ * La usan el listado, la ficha, el punto de venta y los hitos. Nunca los reportes
+ * ni los importes, que solo cuentan ventas.
+ */
+export function loyaltyTotal(registered, demoAdjustment) {
+  const registeredPurchases = Number(registered || 0);
+  const demo = Number(demoAdjustment || 0);
+  return { purchases: registeredPurchases + demo, registeredPurchases, demoAdjustment: demo };
+}
+
 export function loyaltyProgress(purchases, goal = LOYALTY_GOAL) {
   return {
     purchases,
@@ -50,16 +61,16 @@ export async function customerLoyalty(customerId, { year = loyaltyYear(), queryE
   [customerId, start, end]);
   const { purchases, realPurchases } = counts.rows[0];
   const adjustment = await queryExecutor('SELECT cantidad FROM ajuste_compras_demo WHERE id_cliente = $1 AND anio = $2', [customerId, year]);
-  const demoAdjustment = Number(adjustment.rows[0]?.cantidad || 0);
+  const total = loyaltyTotal(purchases, adjustment.rows[0]?.cantidad);
   return {
     customerId: Number(customer.rows[0].id),
     name: fullName(customer.rows[0]),
     demoCustomer: customer.rows[0].demo === true,
     year,
-    ...loyaltyProgress(Number(purchases) + demoAdjustment),
+    ...loyaltyProgress(total.purchases),
     realPurchases: Number(realPurchases),
     demoPurchases: Number(purchases) - Number(realPurchases),
-    demoAdjustment,
+    demoAdjustment: total.demoAdjustment,
   };
 }
 
@@ -166,10 +177,9 @@ export class LoyaltyMilestoneService {
    * para la siguiente consulta que no sea su cumpleaños.
    */
   async evaluate(customerId, { record = true } = {}) {
-    const [registeredPurchases, demoAdjustment] = await this.runTransaction(async (db) => [
+    const { purchases, registeredPurchases, demoAdjustment } = await this.runTransaction(async (db) => loyaltyTotal(
       await this.countPurchases(db, customerId), await this.countDemoAdjustment(db, customerId),
-    ]);
-    const purchases = registeredPurchases + demoAdjustment;
+    ));
     const milestone = milestoneFor(purchases);
     const response = {
       purchases,

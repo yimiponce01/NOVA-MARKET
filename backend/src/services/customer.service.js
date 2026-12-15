@@ -2,7 +2,7 @@ import { query, transaction } from '../config/database.js';
 import { insertAuditRecord } from '../repositories/audit.repository.js';
 import { AppError } from '../utils/AppError.js';
 import { businessDate, businessDateSql, businessRangeUtc, isBusinessDate } from '../utils/business-time.js';
-import { LOYALTY_GOAL, loyaltyProgress, loyaltyYear } from './loyalty.service.js';
+import { LOYALTY_GOAL, loyaltyProgress, loyaltyTotal, loyaltyYear } from './loyalty.service.js';
 import { asBoolean, mapSaleRow, saleSummaries } from './sales-history.service.js';
 import { notDeletedSaleSql } from './sale-deletion.service.js';
 
@@ -11,8 +11,8 @@ import { notDeletedSaleSql } from './sale-deletion.service.js';
  * calculadas siempre desde PostgreSQL (ventas PAGADAS asociadas al cliente).
  * El contador anual se calcula por año comercial de Lima: al cambiar de año
  * empieza en 0 sin borrar el historial de años anteriores.
- * Los ajustes DEMO (ajuste_compras_demo, migración 016) solo suman al contador
- * anual mostrado y se informan aparte; nunca a ventas, importes ni reportes.
+ * Los ajustes DEMO (ajuste_compras_demo, migración 016) suman al contador de
+ * fidelidad (loyaltyTotal) y se informan aparte; nunca a ventas, importes ni reportes.
  * Los clientes DEMO (id_lote_demo) son de solo lectura: pertenecen a su lote.
  */
 const DATASET_CONDITION = {
@@ -31,6 +31,7 @@ const dateText = (value) => {
 };
 
 function mapCustomer(row) {
+  const yearTotal = loyaltyTotal(row.year_purchases, row.year_demo_adjustment);
   return {
     id: Number(row.id),
     name: row.nombre,
@@ -52,9 +53,9 @@ function mapCustomer(row) {
       firstPurchase: row.first_purchase || null,
       lastPurchase: row.last_purchase || null,
       // Contador mostrado = compras reales del año + ajuste DEMO (ficticio).
-      yearPurchases: Number(row.year_purchases || 0) + Number(row.year_demo_adjustment || 0),
-      yearRegisteredPurchases: Number(row.year_purchases || 0),
-      yearDemoAdjustment: Number(row.year_demo_adjustment || 0),
+      yearPurchases: yearTotal.purchases,
+      yearRegisteredPurchases: yearTotal.registeredPurchases,
+      yearDemoAdjustment: yearTotal.demoAdjustment,
     },
   };
 }
