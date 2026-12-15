@@ -34,6 +34,9 @@ const corsOptions = {
 };
 
 app.disable('x-powered-by');
+// En producción (Render) hay exactamente un proxy delante: sin esto todos los
+// clientes comparten la IP del proxy y los límites por IP se agotan entre todos.
+if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '200kb' }));
