@@ -78,6 +78,24 @@ describe('módulo de clientes', () => {
     await waitFor(() => expect(apiMock).toHaveBeenCalledWith('/clientes/7/compras?limit=25&offset=0&year=2025'));
   });
 
+  it('el ajuste DEMO del contador se muestra separado de las compras reales', async () => {
+    const adjusted = { ...keiko, id: 57, fullName: 'Cliente Ajustado', stats: { ...stats(93, 921, 499), yearRegisteredPurchases: 93, yearDemoAdjustment: 406 } };
+    apiMock.mockImplementation(async (path) => {
+      if (path.startsWith('/clientes?')) return { year: 2026, goal: 500, total: 2, rows: [adjusted, keiko] };
+      if (path === '/clientes/57') return { ...adjusted, years: [{ year: 2026, purchases: 93, amount: 921, realPurchases: 93, demoPurchases: 0 }], loyalty: { year: 2026, purchases: 499, goal: 500 }, averageTicket: 9.9 };
+      return { total: 93, paid: 93, amount: 921, rows: [] };
+    });
+    render(<MemoryRouter><CustomersPage /></MemoryRouter>);
+    const row = (await screen.findByText('Cliente Ajustado')).closest('tr');
+    expect(within(row).getByText('499/500')).toBeInTheDocument();
+    expect(within(row).getByText('93 reales + 406 DEMO')).toBeInTheDocument();
+    expect(screen.getAllByText(/reales \+/)).toHaveLength(1);
+    fireEvent.click(within(row).getByRole('button', { name: 'Ver ficha' }));
+    expect(await screen.findByText(/incluye 406 compras ficticias de demostración/)).toBeInTheDocument();
+    const years = screen.getByRole('table', { name: 'Compras por año' });
+    expect(within(years).getByText('93 / 0')).toBeInTheDocument();
+  });
+
   it('registro exige el consentimiento y envía los datos al backend', async () => {
     render(<MemoryRouter><CustomersPage /></MemoryRouter>);
     await screen.findByText('Christian Dominguez Alvarado');

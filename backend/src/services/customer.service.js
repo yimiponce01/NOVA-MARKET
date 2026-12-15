@@ -11,6 +11,8 @@ import { notDeletedSaleSql } from './sale-deletion.service.js';
  * calculadas siempre desde PostgreSQL (ventas PAGADAS asociadas al cliente).
  * El contador anual se calcula por año comercial de Lima: al cambiar de año
  * empieza en 0 sin borrar el historial de años anteriores.
+ * Los ajustes DEMO (ajuste_compras_demo, migración 016) solo suman al contador
+ * anual mostrado y se informan aparte; nunca a ventas, importes ni reportes.
  * Los clientes DEMO (id_lote_demo) son de solo lectura: pertenecen a su lote.
  */
 const DATASET_CONDITION = {
@@ -49,24 +51,30 @@ function mapCustomer(row) {
       amount: money(row.amount),
       firstPurchase: row.first_purchase || null,
       lastPurchase: row.last_purchase || null,
-      yearPurchases: Number(row.year_purchases || 0),
+      // Contador mostrado = compras reales del año + ajuste DEMO (ficticio).
+      yearPurchases: Number(row.year_purchases || 0) + Number(row.year_demo_adjustment || 0),
+      yearRegisteredPurchases: Number(row.year_purchases || 0),
+      yearDemoAdjustment: Number(row.year_demo_adjustment || 0),
     },
   };
 }
 
+// El ajuste DEMO del año es como máximo una fila por cliente (UNIQUE).
 // Totales por cliente (ventas PAGADAS); el contador del año usa el rango comercial de Lima.
-const STATS_SQL = (yearStartParam, yearEndParam, customerParam = null) => `
+const STATS_SQL = (yearStartParam, yearEndParam, yearParam, customerParam = null) => `
   LEFT JOIN (
     SELECT v.id_cliente, COUNT(*)::int AS purchases, COALESCE(SUM(v.total), 0) AS amount,
       MIN(v.fecha_hora) AS first_purchase, MAX(v.fecha_hora) AS last_purchase,
       SUM(CASE WHEN v.fecha_hora >= ${yearStartParam}::timestamp AND v.fecha_hora < ${yearEndParam}::timestamp THEN 1 ELSE 0 END)::int AS year_purchases
     FROM venta v WHERE v.estado = 'PAGADA' AND v.id_cliente IS NOT NULL${customerParam ? ` AND v.id_cliente = ${customerParam}` : ''}
     GROUP BY v.id_cliente
-  ) s ON s.id_cliente = c.id_cliente`;
+  ) s ON s.id_cliente = c.id_cliente
+  LEFT JOIN ajuste_compras_demo a ON a.id_cliente = c.id_cliente AND a.anio = ${yearParam}`;
 
 const SELECT_CUSTOMER = `c.id_cliente AS id, c.nombre, c.apellido, c.dni, c.ruc, c.telefono, c.correo, c.direccion,
   c.tipo_cliente, c.estado, c.fecha_nacimiento, c.datos_verificados, (c.id_lote_demo IS NOT NULL) AS demo,
-  s.purchases, s.amount, s.first_purchase, s.last_purchase, s.year_purchases`;
+  s.purchases, s.amount, s.first_purchase, s.last_purchase, s.year_purchases,
+  a.cantidad AS year_demo_adjustment`;
 
 function yearBounds(year) {
   return businessRangeUtc({ from: `${year}-01-01`, to: `${year}-12-31` });
@@ -80,7 +88,7 @@ export async function listCustomers(filters = {}, { now = new Date(), queryExecu
   const offset = Math.max(Number(filters.offset) || 0, 0);
   const year = loyaltyYear(now);
   const { start, end } = yearBounds(year);
-  const params = [start, end];
+  const params = [start, end, year];
   const where = [DATASET_CONDITION[dataset]];
   const search = text(filters.q);
   if (search) {
@@ -99,15 +107,16 @@ export async function listCustomers(filters = {}, { now = new Date(), queryExecu
     purchases: 'COALESCE(s.purchases, 0) DESC, c.id_cliente',
     amount: 'COALESCE(s.amount, 0) DESC, c.id_cliente',
     recent: 's.last_purchase DESC NULLS LAST, c.id_cliente',
-    year: 'COALESCE(s.year_purchases, 0) DESC, c.id_cliente',
+    year: 'COALESCE(s.year_purchases, 0) + COALESCE(a.cantidad, 0) DESC, c.id_cliente',
   };
   const order = orders[filters.sort || 'name'];
   if (!order) throw new AppError('Orden no válido.', 422, 'INVALID_CUSTOMER_FILTER');
-  const countParams = params.slice(2);
-  const countWhere = where.map((condition) => condition.replace(/\$(\d+)/g, (_, n) => `$${Number(n) - 2}`));
+  const countParams = params.slice(3);
+  const countWhere = where.map((condition) => condition.replace(/\$(\d+)/g, (_, n) => `$${Number(n) - 3}`));
   const [rows, total] = await Promise.all([
-    queryExecutor(`SELECT ${SELECT_CUSTOMER} FROM cliente c ${STATS_SQL('$1', '$2')}
-      WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`, params),
+    queryExecutor(`SELECT ${SELECT_CUSTOMER}
+      FROM (SELECT * FROM cliente c WHERE ${where.join(' AND ')}) c ${STATS_SQL('$1', '$2', '$3')}
+      ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`, params),
     queryExecutor(`SELECT COUNT(*)::int AS total FROM cliente c WHERE ${countWhere.join(' AND ')}`, countParams),
   ]);
   return { year, goal: LOYALTY_GOAL, total: Number(total.rows[0].total), limit, offset, rows: rows.rows.map(mapCustomer) };
@@ -115,7 +124,7 @@ export async function listCustomers(filters = {}, { now = new Date(), queryExecu
 
 async function findCustomer(id, { year, queryExecutor }) {
   const { start, end } = yearBounds(year);
-  const result = await queryExecutor(`SELECT ${SELECT_CUSTOMER} FROM cliente c ${STATS_SQL('$2', '$3')} WHERE c.id_cliente = $1`, [id, start, end]);
+  const result = await queryExecutor(`SELECT ${SELECT_CUSTOMER} FROM cliente c ${STATS_SQL('$2', '$3', '$4')} WHERE c.id_cliente = $1`, [id, start, end, year]);
   if (!result.rowCount) throw new AppError('Cliente no encontrado.', 404, 'CUSTOMER_NOT_FOUND');
   return mapCustomer(result.rows[0]);
 }

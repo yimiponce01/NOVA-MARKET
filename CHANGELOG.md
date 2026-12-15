@@ -1,5 +1,9 @@
 # Changelog
 
+## Ajustes DEMO del contador anual de compras
+
+- Migración 016: tabla `ajuste_compras_demo`, separada de `venta`. El contador anual del cliente muestra compras reales + ajuste DEMO, con el desglose visible. No afecta a ventas, caja, stock, reportes ni hitos de fidelidad del punto de venta. Aplícala antes de desplegar este backend.
+
 ## Cajas simultáneas, reportes paginados y correcciones de datos
 
 - Migración 015: varias cajas abiertas a la vez, con un solo turno por caja y por cajero; nueva caja CAJA-02. El cajero elige una caja libre (antes se abría siempre la caja 1).

@@ -14,6 +14,12 @@ function DemoBadge({ demo }) {
   return demo ? <Badge tone="warning">DEMO</Badge> : null;
 }
 
+// Ajuste ficticio incluido en el contador anual: siempre visible junto al total.
+function DemoAdjustment({ stats }) {
+  if (!stats.yearDemoAdjustment) return null;
+  return <Badge tone="warning">{stats.yearRegisteredPurchases} reales + {stats.yearDemoAdjustment} DEMO</Badge>;
+}
+
 function CustomerForm({ initial, onCancel, onSave, busy }) {
   const [form, setForm] = useState(initial || EMPTY_FORM);
   const editing = Boolean(initial?.id);
@@ -68,8 +74,9 @@ function CustomerDetail({ id, api, onEdit }) {
       <div className="analytics-stat"><span>Compras totales</span><strong>{s.purchases}</strong><small>Ventas pagadas, todos los años</small></div>
       <div className="analytics-stat"><span>Importe acumulado</span><strong>{money(s.amount)}</strong><small>Ticket promedio {detail.averageTicket === null ? '—' : money(detail.averageTicket)}</small></div>
       <div className="analytics-stat"><span>Última compra</span><strong className="small-strong">{s.lastPurchase ? dateTime(s.lastPurchase) : '—'}</strong><small>Primera: {s.firstPurchase ? dateTime(s.firstPurchase) : '—'}</small></div>
-      <div className="analytics-stat"><span>Contador {detail.loyalty.year}</span><strong>{detail.loyalty.purchases}/{detail.loyalty.goal}</strong><Meter value={detail.loyalty.purchases} max={detail.loyalty.goal} label={`${detail.loyalty.purchases} de ${detail.loyalty.goal} compras en ${detail.loyalty.year}`} /><small>Se reinicia cada 1 de enero; el historial se conserva.</small></div>
+      <div className="analytics-stat"><span>Contador {detail.loyalty.year}</span><strong>{detail.loyalty.purchases}/{detail.loyalty.goal}</strong><Meter value={detail.loyalty.purchases} max={detail.loyalty.goal} label={`${detail.loyalty.purchases} de ${detail.loyalty.goal} compras en ${detail.loyalty.year}`} /><DemoAdjustment stats={s} /><small>Se reinicia cada 1 de enero; el historial se conserva.</small></div>
     </div>
+    {s.yearDemoAdjustment > 0 && <InlineMessage type="info">El contador {detail.loyalty.year} incluye {s.yearDemoAdjustment} compras ficticias de demostración. No son ventas: los totales, los importes y el historial muestran solo las registradas.</InlineMessage>}
     <dl className="detail-list"><div><dt>DNI</dt><dd>{detail.dni || '—'}</dd></div><div><dt>RUC</dt><dd>{detail.ruc || '—'}</dd></div><div><dt>Nacimiento</dt><dd>{detail.birthDate ? dateOnly(detail.birthDate) : '—'}</dd></div><div><dt>Teléfono</dt><dd>{detail.phone || '—'}</dd></div><div><dt>Correo</dt><dd>{detail.email || '—'}</dd></div><div><dt>Estado</dt><dd>{detail.status}</dd></div></dl>
     {!detail.demo && <Button variant="secondary" onClick={() => onEdit(detail)}><Pencil />Editar datos</Button>}
     <div className="table-scroll"><table className="analytics-table"><caption>Compras por año</caption><thead><tr><th>Año</th><th>Compras</th><th>Importe</th><th>Reales / DEMO</th></tr></thead>
@@ -129,7 +136,7 @@ export default function CustomersPage() {
       </div>
       <PageState loading={list.loading} error={list.error} empty={!data?.rows?.length} emptyTitle="Sin clientes" emptyMessage="Registra un cliente o identifícalo por DNI en el punto de venta." onRetry={list.reload}>
         <div className="table-scroll"><table><thead><tr><th>Cliente</th><th>DNI / RUC</th><th>Compras</th><th>Importe acumulado</th><th>Última compra</th><th>Compras {data?.year}</th><th /></tr></thead>
-          <tbody>{data?.rows?.map((row) => <tr key={row.id}><td><strong>{row.fullName}</strong> <DemoBadge demo={row.demo} />{row.status !== 'ACTIVO' && <> <Badge tone="neutral">{row.status}</Badge></>}</td><td className="mono">{row.dni || row.ruc || '—'}</td><td>{row.stats.purchases}</td><td><strong>{money(row.stats.amount)}</strong></td><td>{row.stats.lastPurchase ? dateTime(row.stats.lastPurchase) : '—'}</td><td><span className="loyalty-cell"><Meter value={row.stats.yearPurchases} max={data.goal} label={`${row.stats.yearPurchases} de ${data.goal}`} /><b>{row.stats.yearPurchases}/{data.goal}</b></span></td><td><Button variant="small" onClick={() => setSelected(row.id)}>Ver ficha</Button></td></tr>)}</tbody></table></div>
+          <tbody>{data?.rows?.map((row) => <tr key={row.id}><td><strong>{row.fullName}</strong> <DemoBadge demo={row.demo} />{row.status !== 'ACTIVO' && <> <Badge tone="neutral">{row.status}</Badge></>}</td><td className="mono">{row.dni || row.ruc || '—'}</td><td>{row.stats.purchases}</td><td><strong>{money(row.stats.amount)}</strong></td><td>{row.stats.lastPurchase ? dateTime(row.stats.lastPurchase) : '—'}</td><td><span className="loyalty-cell"><Meter value={row.stats.yearPurchases} max={data.goal} label={`${row.stats.yearPurchases} de ${data.goal}`} /><b>{row.stats.yearPurchases}/{data.goal}</b></span><DemoAdjustment stats={row.stats} /></td><td><Button variant="small" onClick={() => setSelected(row.id)}>Ver ficha</Button></td></tr>)}</tbody></table></div>
         {data && <div className="pager"><span>{data.total} clientes</span>{data.total > PAGE && <><Button variant="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</Button><span>Página {page + 1} de {Math.ceil(data.total / PAGE)}</span><Button variant="secondary" disabled={(page + 1) * PAGE >= data.total} onClick={() => setPage(page + 1)}>Siguiente</Button></>}</div>}
       </PageState>
     </section>

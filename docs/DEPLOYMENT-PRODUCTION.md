@@ -6,7 +6,7 @@ Este documento explica cómo se publica NOVA MARKET. Estado al 14 de diciembre d
 |---|---|---|
 | Frontend (React + Vite) | Vercel, proyecto `nova-market` del equipo `nova-market5` (plan Hobby, gratuito) | **Publicado** en https://nova-market-sigma.vercel.app |
 | Backend (Node + Express) | Render, servicio `nova-market-api` (plan Free) | **Publicado** en https://nova-market-api-dnb9.onrender.com |
-| Base de datos y autenticación | Supabase remoto | **Migrada**: 001–015 registradas con su hash |
+| Base de datos y autenticación | Supabase remoto | **Migrada**: 001–016 registradas con su hash |
 
 El frontend llama al backend de Render, que usa la base y la autenticación de Supabase.
 
@@ -69,12 +69,13 @@ Variables privadas, con los nombres de `backend/.env.supabase.example`:
 
 ## 3. Supabase remoto
 
-Las migraciones 001–015 están aplicadas y registradas con su hash en `schema_migration`. Las nuevas se aplican con el runner oficial (`pnpm migrate`, con `DB_TARGET=supabase` y el pooler 5432), siempre después de un respaldo verificado de `public` y `auth`.
+Las migraciones 001–016 están aplicadas y registradas con su hash en `schema_migration`. Las nuevas se aplican con el runner oficial (`pnpm migrate`, con `DB_TARGET=supabase` y el pooler 5432), siempre después de un respaldo verificado de `public` y `auth`.
 
 | Migración | Efecto |
 |---|---|
 | 014 | Solo ADMINISTRADOR y CAJERO; toda cuenta nueva es CAJERO y un correo con perfil no puede apropiarse de él |
 | 015 | Un turno abierto por caja y otro por cajero; alta de CAJA-02 para trabajar con dos cajas a la vez |
+| 016 | Tabla `ajuste_compras_demo`: cantidades ficticias que suman solo al contador anual de la ficha del cliente. Se registran con `scripts/demo-purchase-adjustment.js`; se revierte con `database/rollback/016_demo_purchase_adjustments.sql` |
 
 **Usuario `demo_cajero`:** con `NODE_ENV=production` el inicio de sesión pasa por Supabase Auth. Su contraseña se configura en la identidad de Supabase Auth, no en una variable del backend; `DEMO_USER_PASSWORD` solo la usan los seeds locales. La contraseña nunca va en archivos versionados ni en variables `VITE_*`.
 

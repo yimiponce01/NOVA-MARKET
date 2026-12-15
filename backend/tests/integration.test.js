@@ -81,6 +81,9 @@ before(async () => {
   await pool.query(statement('CREATE TABLE IF NOT EXISTS public.devolucion_pago')
     .replace('CHECK (char_length(btrim(motivo)) >= 3)', 'CHECK (motivo IS NOT NULL)'));
   await pool.query('CREATE SEQUENCE producto_sku_seq START WITH 1');
+  // 016: ajustes DEMO del contador anual (pg-mem no ejecuta el bloque DO de RLS).
+  const adjustmentMigration = await fs.readFile(new URL('../database/migrations/016_demo_purchase_adjustments.sql', import.meta.url), 'utf8');
+  await pool.query(adjustmentMigration.split('DO $migration$')[0]);
   const database = await import('../src/config/database.js');
   database.setPool(pool);
   ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
@@ -1211,6 +1214,40 @@ test('clientes: alta con consentimiento, historial de dos años, contador anual 
   assert.deepEqual(realOnly.body.data.rows.map((entry) => entry.id), [customerId]);
   await pool.query('DELETE FROM cliente WHERE id_cliente=$1', [demo]);
   await pool.query('DELETE FROM lote_datos_demo WHERE id_lote_demo=$1', [batch]);
+});
+
+test('ajuste DEMO: suma solo al contador anual del cliente indicado, sin crear ventas ni duplicarse', async () => {
+  const { registerDemoAdjustment } = await import('../scripts/demo-purchase-adjustment.js');
+  const year = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric' }).format(new Date()));
+  const addCustomer = async (dni) => (await pool.query(`INSERT INTO cliente(nombre,apellido,dni) VALUES ('Ajuste','Demo',$1) RETURNING id_cliente`, [dni])).rows[0].id_cliente;
+  const customerId = await addCustomer('46660001');
+  const otherId = await addCustomer('46660002');
+  assert.equal((await paidSale({ customerId })).status, 200);
+  const get = async (path) => (await request(app).get(path).set(auth(tokens.admin))).body.data;
+  const snapshot = async () => {
+    const counts = {};
+    for (const table of ['venta', 'detalle_venta', 'pago', 'comprobante', 'movimiento_inventario', 'inventario', 'cierre_caja']) counts[table] = (await pool.query(`SELECT * FROM ${table}`)).rows;
+    return JSON.stringify(counts);
+  };
+  const reports = async () => JSON.stringify((await get('/api/reportes/ventas')).rows);
+  const [tablesBefore, reportsBefore, detailBefore] = [await snapshot(), await reports(), await get(`/api/clientes/${customerId}`)];
+  const input = { customerId, dni: '46660001', year, quantity: 406, date: '2026-12-15', reason: 'DEMO/FICTICIO: prueba' };
+
+  await assert.rejects(registerDemoAdjustment(pool, { ...input, dni: '46660002' }), /no corresponden/);
+  assert.equal((await registerDemoAdjustment(pool, input)).created, true);
+  assert.equal((await registerDemoAdjustment(pool, input)).created, false, 'repetirlo no duplica');
+  await assert.rejects(registerDemoAdjustment(pool, { ...input, quantity: 10 }), /Ya existe/);
+  // Un ajuste de otro año no altera el contador actual.
+  await registerDemoAdjustment(pool, { ...input, year: year - 1, quantity: 7 });
+
+  const detail = await get(`/api/clientes/${customerId}`);
+  assert.deepEqual([detail.stats.yearPurchases, detail.stats.yearRegisteredPurchases, detail.stats.yearDemoAdjustment, detail.loyalty.purchases], [407, 1, 406, 407]);
+  assert.deepEqual([detail.stats.purchases, detail.stats.amount, detail.years], [detailBefore.stats.purchases, detailBefore.stats.amount, detailBefore.years], 'los datos reales no cambian');
+  const listed = await get('/api/clientes?q=4666000&sort=year');
+  assert.equal(listed.total, 2);
+  assert.deepEqual(listed.rows.map((row) => [row.id, row.stats.yearPurchases]), [[customerId, 407], [otherId, 0]]);
+  assert.equal(await snapshot(), tablesBefore, 'ventas, pagos, caja y stock intactos');
+  assert.equal(await reports(), reportsBefore, 'el reporte financiero no cambia');
 });
 
 test('historial de ventas: filtros, detalle con cliente, alcance por cajero y separación DEMO', async () => {
