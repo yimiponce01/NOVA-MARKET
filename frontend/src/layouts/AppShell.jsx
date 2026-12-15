@@ -18,10 +18,10 @@ const groups = [
     ['/historial-ventas', 'Historial de ventas', History, ['CAJERO', 'ADMINISTRADOR']],
     ['/clientes', 'Clientes', UserRound, ['CAJERO', 'ADMINISTRADOR']],
   ] },
-  { label: 'ALMACÉN', roles: ['ADMINISTRADOR', 'LOGISTICA_ALMACEN', 'ENCARGADO_INVENTARIO', 'ASISTENTE_ADMINISTRATIVO', 'TRABAJADOR'], items: [
-    ['/inventario', 'Stock disponible', Box, ['ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'LOGISTICA_ALMACEN', 'ASISTENTE_ADMINISTRATIVO', 'TRABAJADOR']],
-    ['/alertas', 'Alertas de stock', Bell, ['ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'LOGISTICA_ALMACEN', 'TRABAJADOR']],
-    ['/ordenes', 'Órdenes y recepción', Truck, ['ADMINISTRADOR', 'LOGISTICA_ALMACEN']],
+  { label: 'ALMACÉN', roles: ['ADMINISTRADOR'], items: [
+    ['/inventario', 'Stock disponible', Box, ['ADMINISTRADOR']],
+    ['/alertas', 'Alertas de stock', Bell, ['ADMINISTRADOR']],
+    ['/ordenes', 'Órdenes y recepción', Truck, ['ADMINISTRADOR']],
   ] },
   { label: 'ADMINISTRACIÓN', roles: ['ADMINISTRADOR'], items: [
     ['/dashboard', 'Dashboard y reportes', LayoutDashboard, ['ADMINISTRADOR']],

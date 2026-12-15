@@ -8,7 +8,8 @@ import * as service from '../services/procurement.service.js';
 
 const suppliers = Router();
 const orders = Router();
-const supplyRoles = ['ADMINISTRADOR', 'ASISTENTE_ADMINISTRATIVO', 'LOGISTICA_ALMACEN'];
+// Proveedores y órdenes de compra: solo ADMINISTRADOR.
+const supplyRoles = ['ADMINISTRADOR'];
 const supplierSchema = z.object({
   ruc: z.string().regex(/^\d{11}$/), name: z.string().trim().min(2).max(120),
   address: z.string().max(150).optional().nullable(), phone: z.string().max(15).optional().nullable(),
@@ -33,7 +34,7 @@ suppliers.post('/', validate(supplierSchema.omit({ active: true })), asyncHandle
 suppliers.put('/:id', validate(supplierSchema.partial()), asyncHandler(async (req, res) =>
   ok(res, await service.updateSupplier(Number(req.params.id), req.body, { userId: req.user.sub, ip: req.ip }), 'Proveedor actualizado.')));
 
-orders.use(authenticate, authorize('ADMINISTRADOR', 'LOGISTICA_ALMACEN'));
+orders.use(authenticate, authorize(...supplyRoles));
 orders.get('/', asyncHandler(async (req, res) => ok(res, await service.listOrders(req.query), 'Órdenes consultadas.')));
 orders.get('/:id', asyncHandler(async (req, res) => ok(res, await service.getOrder(Number(req.params.id)), 'Orden consultada.')));
 orders.post('/', validate(orderSchema), asyncHandler(async (req, res) =>

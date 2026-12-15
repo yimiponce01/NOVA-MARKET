@@ -43,9 +43,6 @@ export async function seedDatabase(db, { adminPassword, demoPassword, nodeEnv = 
   const roles = [
     ['ADMINISTRADOR', 'Supervisión general y configuración'],
     ['CAJERO', 'Ventas, pagos, comprobantes y caja'],
-    ['ASISTENTE_ADMINISTRATIVO', 'Catálogo, proveedores y registros'],
-    ['LOGISTICA_ALMACEN', 'Órdenes, recepción y proveedores'],
-    ['ENCARGADO_INVENTARIO', 'Stock, movimientos y alertas'],
   ];
   for (const [name, description] of roles) {
     await db.query('INSERT INTO rol(nombre, descripcion) VALUES ($1,$2) ON CONFLICT(nombre) DO NOTHING', [name, description]);
@@ -97,8 +94,8 @@ export async function seedDatabase(db, { adminPassword, demoPassword, nodeEnv = 
   const users = [
     ['Carlos', 'Ramos', 'admin', 'admin@nova.test', 'ADMINISTRADOR'],
     ['María', 'López', 'mlopez', 'cajero@nova.test', 'CAJERO'],
-    ['Lucía', 'Pérez', 'lperez', 'almacen@nova.test', 'LOGISTICA_ALMACEN'],
-    ['José', 'Torres', 'jtorres', 'inventario@nova.test', 'ENCARGADO_INVENTARIO'],
+    ['Lucía', 'Pérez', 'lperez', 'almacen@nova.test', 'CAJERO'],
+    ['José', 'Torres', 'jtorres', 'inventario@nova.test', 'CAJERO'],
   ];
   for (const [name, surname, username, email, role] of users) {
     await db.query(`INSERT INTO usuario(id_rol,nombre,apellido,usuario,correo,contrasena_hash)

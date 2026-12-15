@@ -328,7 +328,7 @@ const queries = {
   workerRole: `
     SELECT nombre, estado
     FROM public.rol
-    WHERE nombre = 'TRABAJADOR'
+    WHERE nombre = 'CAJERO'
   `,
   apiRoleTablePrivileges: `
     SELECT r.rolname AS role_name, c.relname AS table_name,
@@ -421,7 +421,7 @@ const expectedObjects = [
   { migration: MIGRATIONS[2], object: 'public.uq_usuario_auth_user_id', kind: 'index' },
   { migration: MIGRATIONS[2], object: 'public.nova_create_worker_profile()', kind: 'function', schema: 'public', name: 'nova_create_worker_profile', arguments: '' },
   { migration: MIGRATIONS[2], object: 'public.nova_link_verified_auth_user()', kind: 'function', schema: 'public', name: 'nova_link_verified_auth_user', arguments: '' },
-  { migration: MIGRATIONS[2], object: 'public.rol.TRABAJADOR', kind: 'role-row' },
+  { migration: MIGRATIONS[2], object: 'public.rol.CAJERO (rol de las cuentas nuevas desde 014)', kind: 'role-row' },
   { migration: MIGRATIONS[2], object: 'auth.users.nova_auth_user_profile', kind: 'trigger' },
   { migration: MIGRATIONS[2], object: 'auth.users.nova_auth_user_confirm_profile', kind: 'trigger' },
   { migration: MIGRATIONS[3], object: 'public.pago.idempotency_key uuid', kind: 'column' },
@@ -581,7 +581,7 @@ function objectInventoryStatus(item, inventory) {
   }
   if (kind === 'role-row') {
     if (!inventory.workerRole) return 'NO VERIFICABLE';
-    const role = inventory.workerRole.find((row) => row.nombre === 'TRABAJADOR');
+    const role = inventory.workerRole.find((row) => row.nombre === 'CAJERO');
     if (!role) return 'NO EXISTE';
     return role.estado === 'ACTIVO' ? 'EXISTE Y COINCIDE' : 'EXISTE CON DIFERENCIAS';
   }

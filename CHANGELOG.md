@@ -1,5 +1,11 @@
 # Changelog
 
+## Dos roles: ADMINISTRADOR y CAJERO
+
+- Migración 014: los perfiles con otros roles pasan a CAJERO y se eliminan ASISTENTE_ADMINISTRATIVO, LOGISTICA_ALMACEN, ENCARGADO_INVENTARIO y TRABAJADOR. Una restricción impide crear otros roles.
+- Las cuentas nuevas se crean como CAJERO y el registro ya no hereda perfiles existentes por coincidir el correo.
+- Almacén, inventario, proveedores, órdenes y la gestión del catálogo quedan solo para ADMINISTRADOR.
+
 ## Función adicional 4 — Música ambiental suave
 
 - Añadidos controles de música instrumental ambiental con volumen bajo por defecto, pausa y silencio.

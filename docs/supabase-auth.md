@@ -34,7 +34,9 @@ Para desarrollo local, inicia Supabase CLI (`supabase start`), configura el DB U
 
 La migración `003_supabase_auth.sql` añade el vínculo UUID, conserva los perfiles y roles, crea TRABAJADOR solo si falta y enlaza por correo los perfiles con una identidad Auth cuyo correo ya esté confirmado. La 004 agrega la clave de idempotencia a `public.pago`, tabla creada por 001. Los nuevos registros de Auth crean un perfil `ACTIVO` con rol TRABAJADOR; la contraseña no se guarda en `public.usuario`.
 
-Revisa los perfiles cuyo `auth_user_id` siga vacío. Si un administrador existente no tiene una identidad Auth, invítalo o permite que se registre con el mismo correo; la confirmación enlazará ese perfil conservando su `id_rol`. Para perfiles sin correo, valida manualmente la identidad antes de enlazar el UUID. No cambies `id_rol` al enlazar.
+Desde la migración `014_two_roles_cashier_signup.sql` el sistema tiene solo dos roles, **ADMINISTRADOR** y **CAJERO**. Los perfiles con otro rol pasan a CAJERO, los demás roles se eliminan y una restricción impide crear roles nuevos. Toda cuenta registrada recibe CAJERO, y el registro ya **no** vincula la cuenta a un perfil existente por coincidir el correo: el alta se rechaza. Antes de 014, con la confirmación de correo desactivada, cualquiera podía registrarse con el correo de un perfil sin vincular y heredar su rol.
+
+Para vincular un perfil existente sin `auth_user_id`, un administrador usa `backend/scripts/link-auth-profiles.js` después de validar la identidad. No cambies `id_rol` al enlazar.
 
 No se cambia el rol del administrador ni de los demás usuarios existentes. La reversión manual documentada está en `backend/database/rollback/003_supabase_auth.sql`; revisa los datos creados después de la migración antes de ejecutarla.
 
@@ -47,11 +49,11 @@ En Supabase Dashboard → Authentication → URL Configuration:
 - Habilita confirmación de correo para altas públicas.
 - Configura SMTP de producción y personaliza las plantillas **Confirm signup** y **Reset Password**. Incluye el enlace de Supabase (`{{ .ConfirmationURL }}`) para conservar el token de un solo uso.
 
-El alta pública no permite elegir rol. El trigger de PostgreSQL asigna TRABAJADOR, sin leer el rol de metadatos. El restablecimiento requiere una sesión de recuperación válida y actualiza la contraseña en Auth.
+El alta pública no permite elegir rol. El trigger de PostgreSQL asigna CAJERO, sin leer el rol de los metadatos; si no puede crear el perfil, el alta en Auth también falla. El restablecimiento requiere una sesión de recuperación válida y actualiza la contraseña en Auth.
 
 ## Administración y permisos
 
-La pantalla administrativa crea las identidades con Supabase Admin API y actualiza el perfil con el rol seleccionado por un administrador autenticado. Solo el backend lee la clave de servicio. Usuarios TRABAJADOR pueden consultar existencias, alertas y lotes de vencimiento; las mutaciones y la atención de alertas siguen requiriendo los roles de almacén actuales.
+La pantalla administrativa crea las identidades con Supabase Admin API y actualiza el perfil con el rol seleccionado por un administrador autenticado. Solo el backend lee la clave de servicio. Solo un administrador puede cambiar el rol de una cuenta. ADMINISTRADOR accede a todo: dashboard y reportes, usuarios y roles, configuración, auditoría, almacén, inventario, proveedores y órdenes, caja y clientes. CAJERO accede al punto de venta, la apertura y el cierre de caja, los comprobantes, el historial de ventas y los clientes.
 
 ## RLS y API
 

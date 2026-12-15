@@ -9,7 +9,8 @@ import * as service from '../services/catalog.service.js';
 import { catalogService } from '../composition.js';
 
 const router = Router();
-const managementRoles = ['ADMINISTRADOR', 'ASISTENTE_ADMINISTRATIVO', 'ENCARGADO_INVENTARIO'];
+// Alta y edición de productos y categorías: solo ADMINISTRADOR.
+const managementRoles = ['ADMINISTRADOR'];
 const categorySchema = z.object({ name: z.string().trim().min(2).max(60), description: z.string().max(150).optional().nullable(), active: z.boolean().optional() });
 
 router.get('/productos', authenticate, asyncHandler(async (req, res) => ok(res, await service.listProducts(req.query), 'Productos consultados.')));

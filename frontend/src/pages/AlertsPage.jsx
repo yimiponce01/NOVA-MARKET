@@ -9,7 +9,7 @@ import { notifyDataChanged } from '../services/dataEvents.js';
 
 export default function AlertsPage() {
   const { session } = useAuth();
-  const canManage = session.user.rol !== 'TRABAJADOR';
+  const canManage = session.user.rol === 'ADMINISTRADOR';
   const [type, setType] = useState('');
   const alerts = useQuery(`/inventario/alertas${type ? `?type=${type}` : ''}`, [type], { topics: ['alertas', 'inventario'], refreshOnFocus: true });
   const lots = useQuery('/inventario/lotes?proximosAVencer=true', [], { topics: ['inventario'], refreshOnFocus: true });

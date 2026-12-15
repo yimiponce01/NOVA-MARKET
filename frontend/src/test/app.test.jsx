@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
+import { canAccess, homeForRole } from '../config/routeAccess.js';
 
 const jsonResponse = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -20,7 +21,8 @@ const authSession = (id = 'auth-user-uuid', email = 'ana@example.test') => {
   const expires_at = Math.floor(Date.now() / 1000) + 3600;
   return { access_token: jwt(id, expires_at, email), refresh_token: `refresh-${id}`, token_type: 'bearer', expires_in: 3600, expires_at, user: testUser(id, email) };
 };
-const profile = { id_usuario: 4, nombre: 'Ana', apellido: 'Prueba', correo: 'ana@example.test', usuario: 'ana', rol: 'TRABAJADOR', estado: 'ACTIVO' };
+const profile = { id_usuario: 4, nombre: 'Ana', apellido: 'Prueba', correo: 'ana@example.test', usuario: 'ana', rol: 'ADMINISTRADOR', estado: 'ACTIVO' };
+const cashierProfile = { ...profile, usuario: 'ana_cajera', rol: 'CAJERO' };
 const storageKey = 'sb-test-project-auth-token';
 
 describe('autenticación Supabase de NOVA MARKET', () => {
@@ -55,7 +57,7 @@ describe('autenticación Supabase de NOVA MARKET', () => {
       if (String(url).endsWith('/api/categorias')) return jsonResponse({ success: true, data: [] });
       return jsonResponse({ success: true, data: [] });
     });
-    render(<App />);
+    window.history.pushState({}, '', '/inventario'); render(<App />);
     // Primero se verifica la sesión guardada; el formulario aparece al confirmar que no hay sesión.
     fireEvent.change(await screen.findByLabelText(/correo electrónico/i), { target: { value: 'ana@example.test' } });
     fireEvent.change(screen.getByLabelText(/^contraseña$/i), { target: { value: 'CorrectPass123' } });
@@ -114,18 +116,39 @@ describe('autenticación Supabase de NOVA MARKET', () => {
     expect(update[1].method).toBe('PUT'); expect(JSON.parse(update[1].body)).toMatchObject({ password: 'NewSafePass123' });
   });
 
-  it('restaura TRABAJADOR desde Supabase y oculta las acciones de edición', async () => {
+  it('restaura un CAJERO desde Supabase: sin menú de almacén ni administración y sin acceso a inventario', async () => {
+    localStorage.setItem(storageKey, JSON.stringify(authSession()));
+    fetch.mockImplementation((url) => {
+      if (String(url).endsWith('/api/auth/me')) return jsonResponse({ success: true, data: cashierProfile });
+      return jsonResponse({ success: true, data: [] });
+    });
+    window.history.pushState({}, '', '/clientes'); render(<App />);
+    expect(await screen.findByRole('link', { name: /punto de venta/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /historial de ventas/i })).toBeInTheDocument();
+    for (const name of [/stock disponible/i, /alertas de stock/i, /órdenes y recepción/i, /usuarios y roles/i, /configuración/i, /auditoría/i, /dashboard y reportes/i]) {
+      expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+    }
+    expect(canAccess('CAJERO', '/inventario')).toBe(false);
+    expect(canAccess('CAJERO', '/admin/usuarios')).toBe(false);
+    expect(homeForRole('TRABAJADOR')).toBe('/403');
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/api/inventario'))).toBe(false);
+  });
+
+  it('el ADMINISTRADOR ve almacén y administración, y puede registrar movimientos y productos', async () => {
     localStorage.setItem(storageKey, JSON.stringify(authSession()));
     fetch.mockImplementation((url) => {
       if (String(url).endsWith('/api/auth/me')) return jsonResponse({ success: true, data: profile });
       if (String(url).endsWith('/api/inventario?q=')) return jsonResponse({ success: true, data: [{ id: 1, code: 'A1', name: 'Arroz', category: 'Abarrotes', stock: 5, minimumStock: 2, status: 'DISPONIBLE' }] });
-      if (String(url).endsWith('/api/productos?q=')) return jsonResponse({ success: true, data: [] });
-      if (String(url).endsWith('/api/categorias')) return jsonResponse({ success: true, data: [] });
       return jsonResponse({ success: true, data: [] });
     });
     window.history.pushState({}, '', '/inventario'); render(<App />);
     expect(await screen.findByText('Arroz')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /registrar movimiento|nuevo producto/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /registrar movimiento/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /nuevo producto/i })).toBeInTheDocument();
+    for (const name of [/stock disponible/i, /usuarios y roles/i, /configuración/i, /auditoría/i]) {
+      expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('link', { name: /punto de venta/i })).not.toBeInTheDocument();
   });
 
   it('cierra la sesión Supabase y elimina la sesión persistida', async () => {
@@ -133,7 +156,7 @@ describe('autenticación Supabase de NOVA MARKET', () => {
     fetch.mockImplementation((url) => String(url).includes('/api/auth/me')
       ? jsonResponse({ success: true, data: profile })
       : new Response(null, { status: 204 }));
-    render(<App />);
+    window.history.pushState({}, '', '/inventario'); render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /cerrar sesión/i }));
     await waitFor(() => expect(localStorage.getItem(storageKey)).toBeNull());
     expect(await screen.findByRole('heading', { name: /bienvenido de nuevo/i })).toBeInTheDocument();

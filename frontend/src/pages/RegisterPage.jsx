@@ -27,8 +27,8 @@ export default function RegisterPage() {
   }
 
   return <main className="login-page"><form className="login-card auth-form" onSubmit={submit} noValidate>
-    <header className="login-brand"><Logo /><p>Registro de trabajador</p></header>
-    <div className="login-heading"><h1>Crear cuenta</h1><p>Tu acceso se crea con el rol de trabajador.</p></div>
+    <header className="login-brand"><Logo /><p>Registro de cajero</p></header>
+    <div className="login-heading"><h1>Crear cuenta</h1><p>Tu acceso se crea con el rol de cajero.</p></div>
     <div className="login-fields">
       <label htmlFor="register-name">Nombre</label><input className="auth-text-input" id="register-name" autoComplete="given-name" maxLength={60} required value={form.name} onChange={set('name')} />
       <label htmlFor="register-surname">Apellido</label><input className="auth-text-input" id="register-surname" autoComplete="family-name" maxLength={60} required value={form.surname} onChange={set('surname')} />

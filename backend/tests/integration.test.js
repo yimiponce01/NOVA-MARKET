@@ -85,7 +85,8 @@ before(async () => {
   database.setPool(pool);
   ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
-  const workerRole = await pool.query("INSERT INTO rol(nombre,descripcion,estado) VALUES ('TRABAJADOR','Trabajador','ACTIVO') RETURNING id_rol");
+  // Desde 014 solo existen ADMINISTRADOR y CAJERO: las cuentas registradas reciben CAJERO.
+  const workerRole = await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'");
   const cashierRole = await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'");
   const seededUsers = (await pool.query('SELECT id_usuario,usuario,correo FROM usuario ORDER BY id_usuario')).rows;
   for (const [i, user] of seededUsers.entries()) {
@@ -274,18 +275,44 @@ test('autorización por rol se aplica en backend', async () => {
   assert.equal(response.body.code, 'FORBIDDEN');
 });
 
-test('Supabase Auth entrega perfiles de trabajador y administrador con permisos vigentes', async () => {
+test('Supabase Auth entrega perfiles de cajero registrado y administrador con permisos vigentes', async () => {
   const admin = await request(app).get('/api/auth/me').set(auth(tokens.admin));
   assert.equal(admin.status, 200);
   assert.equal(admin.body.data.rol, 'ADMINISTRADOR');
 
   const worker = await request(app).get('/api/auth/me').set(auth(tokens.worker));
   assert.equal(worker.status, 200);
-  assert.equal(worker.body.data.rol, 'TRABAJADOR');
-  assert.equal((await request(app).get('/api/inventario').set(auth(tokens.worker))).status, 200);
-  assert.equal((await request(app).get('/api/inventario/alertas').set(auth(tokens.worker))).status, 200);
+  assert.equal(worker.body.data.rol, 'CAJERO');
+  assert.equal((await request(app).get('/api/productos').set(auth(tokens.worker))).status, 200);
+  assert.equal((await request(app).get('/api/inventario').set(auth(tokens.worker))).status, 403);
+  assert.equal((await request(app).get('/api/inventario/alertas').set(auth(tokens.worker))).status, 403);
   const denied = await request(app).post('/api/inventario/movimientos').set(auth(tokens.worker)).send({});
   assert.equal(denied.status, 403);
+});
+
+test('solo existen ADMINISTRADOR y CAJERO, y el cajero no accede a funciones de administración', async () => {
+  const roles = await request(app).get('/api/roles').set(auth(tokens.admin));
+  assert.equal(roles.status, 200);
+  assert.deepEqual(roles.body.data.map((role) => role.name), ['ADMINISTRADOR', 'CAJERO']);
+  const cashierOnly = (await pool.query("SELECT DISTINCT r.nombre FROM usuario u JOIN rol r USING (id_rol) WHERE u.usuario <> 'admin' AND u.usuario <> 'yimi' ORDER BY 1")).rows.map((row) => row.nombre);
+  assert.deepEqual(cashierOnly, ['CAJERO']);
+  for (const token of [tokens.cashier, tokens.warehouse, tokens.inventory, tokens.worker]) {
+    for (const path of ['/api/usuarios', '/api/roles', '/api/configuracion', '/api/auditoria', '/api/respaldos', '/api/proveedores',
+      '/api/ordenes-compra', '/api/inventario', '/api/inventario/movimientos', '/api/inventario/alertas', '/api/inventario/lotes', '/api/reportes/historial']) {
+      assert.equal((await request(app).get(path).set(auth(token))).status, 403, path);
+    }
+    assert.equal((await request(app).post('/api/productos').set(auth(token)).send({})).status, 403);
+    assert.equal((await request(app).post('/api/categorias').set(auth(token)).send({})).status, 403);
+    // Un cajero no puede cambiar roles (ni el suyo).
+    const self = (await request(app).get('/api/auth/me').set(auth(token))).body.data;
+    assert.equal((await request(app).put(`/api/usuarios/${self.id_usuario ?? self.id}`).set(auth(token)).send({ roleId: 1 })).status, 403);
+    for (const path of ['/api/productos', '/api/caja/estado', '/api/ventas/historial', '/api/clientes']) {
+      assert.equal((await request(app).get(path).set(auth(token))).status, 200, path);
+    }
+  }
+  for (const path of ['/api/usuarios', '/api/roles', '/api/configuracion', '/api/auditoria', '/api/inventario', '/api/proveedores', '/api/ordenes-compra']) {
+    assert.equal((await request(app).get(path).set(auth(tokens.admin))).status, 200, path);
+  }
 });
 
 test('inactivos, bloqueados y perfiles sin vínculo no acceden; el rol procede de PostgreSQL', async () => {
@@ -304,8 +331,8 @@ test('inactivos, bloqueados y perfiles sin vínculo no acceden; el rol procede d
   const workerId = (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='worker'")).rows[0].id_usuario;
   await pool.query('UPDATE usuario SET id_rol=$1 WHERE id_usuario=$2', [adminRole, workerId]);
   assert.equal((await request(app).get('/api/usuarios').set(auth(tokens.worker))).status, 200);
-  const workerRole = (await pool.query("SELECT id_rol FROM rol WHERE nombre='TRABAJADOR'")).rows[0].id_rol;
-  await pool.query('UPDATE usuario SET id_rol=$1 WHERE id_usuario=$2', [workerRole, workerId]);
+  const cashierRoleId = (await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'")).rows[0].id_rol;
+  await pool.query('UPDATE usuario SET id_rol=$1 WHERE id_usuario=$2', [cashierRoleId, workerId]);
 });
 
 test('cuenta local yimi conserva su perfil y su rol administrativo histórico', async () => {
@@ -493,37 +520,37 @@ test('flujo completo de apertura, venta, pago, inventario, comprobante y cierre'
 
 test('movimiento de inventario valida rol y crea alerta de stock', async () => {
   const stockBeforeInvalid = (await pool.query('SELECT stock_actual FROM inventario WHERE id_producto=$1', [ids.oil])).rows[0].stock_actual;
-  const invalidQuantity = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+  const invalidQuantity = await request(app).post('/api/inventario/movimientos').set(auth(tokens.admin))
     .send({ productId: ids.oil, type: 'AJUSTE', adjustment: 'NEGATIVO', quantity: 0, reason: 'Invalid quantity' });
   assert.equal(invalidQuantity.status, 422);
-  const invalidType = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+  const invalidType = await request(app).post('/api/inventario/movimientos').set(auth(tokens.admin))
     .send({ productId: ids.oil, type: 'UNKNOWN', quantity: 1, reason: 'Invalid movement type' });
   assert.equal(invalidType.status, 422);
   assert.equal((await pool.query('SELECT stock_actual FROM inventario WHERE id_producto=$1', [ids.oil])).rows[0].stock_actual, stockBeforeInvalid);
 
-  const movement = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+  const movement = await request(app).post('/api/inventario/movimientos').set(auth(tokens.admin))
     .send({ productId: ids.oil, type: 'AJUSTE', adjustment: 'NEGATIVO', quantity: 2, reason: 'Conteo físico' });
   assert.equal(movement.status, 201);
   assert.equal(movement.body.data.resultingStock, 6);
-  const alerts = await request(app).get('/api/inventario/alertas').set(auth(tokens.inventory));
+  const alerts = await request(app).get('/api/inventario/alertas').set(auth(tokens.admin));
   assert.equal(alerts.status, 200);
   assert.ok(alerts.body.data.some((alert) => alert.productId === ids.oil));
   const alert = alerts.body.data.find((item) => item.productId === ids.oil);
-  const attended = await request(app).patch(`/api/inventario/alertas/${alert.id}/atender`).set(auth(tokens.inventory));
+  const attended = await request(app).patch(`/api/inventario/alertas/${alert.id}/atender`).set(auth(tokens.admin));
   assert.equal(attended.status, 200);
 });
 
 test('orden de compra conserva detalles y recepción incrementa stock', async () => {
-  const created = await request(app).post('/api/ordenes-compra').set(auth(tokens.warehouse)).send({
+  const created = await request(app).post('/api/ordenes-compra').set(auth(tokens.admin)).send({
     supplierId: ids.supplier,
     items: [{ productId: ids.oil, quantity: 10, price: 7.5 }],
   });
   assert.equal(created.status, 201);
   const order = created.body.data;
   assert.equal(order.details.length, 1);
-  await request(app).patch(`/api/ordenes-compra/${order.id}/estado`).set(auth(tokens.warehouse)).send({ status: 'APROBADA' }).expect(200);
-  await request(app).patch(`/api/ordenes-compra/${order.id}/estado`).set(auth(tokens.warehouse)).send({ status: 'ENVIADA' }).expect(200);
-  const reception = await request(app).post(`/api/ordenes-compra/${order.id}/recepcion`).set(auth(tokens.warehouse)).send({
+  await request(app).patch(`/api/ordenes-compra/${order.id}/estado`).set(auth(tokens.admin)).send({ status: 'APROBADA' }).expect(200);
+  await request(app).patch(`/api/ordenes-compra/${order.id}/estado`).set(auth(tokens.admin)).send({ status: 'ENVIADA' }).expect(200);
+  const reception = await request(app).post(`/api/ordenes-compra/${order.id}/recepcion`).set(auth(tokens.admin)).send({
     items: [{ detailId: order.details[0].id, quantity: 10, lotNumber: 'LT-TEST-01', expirationDate: '2027-10-01' }],
   });
   assert.equal(reception.status, 200);
@@ -889,8 +916,9 @@ test('identificación de clientes valida DNI y autorización de rol, guarda cons
   scrallRateLimiter.reset();
   const invalid = await request(app).post('/api/clientes/identificar').set(auth(tokens.cashier)).send({ dni: '123', consent: true });
   assert.equal(invalid.status, 422);
-  const forbidden = await request(app).post('/api/clientes/identificar').set(auth(tokens.worker)).send({ dni: '12345678', consent: true });
-  assert.equal(forbidden.status, 403);
+  // Desde 014 no hay roles sin acceso a clientes: sin sesión se rechaza.
+  const forbidden = await request(app).post('/api/clientes/identificar').send({ dni: '12345678', consent: true });
+  assert.equal(forbidden.status, 401);
 
   const originalFetch = globalThis.fetch;
   let scrallCalls = 0;
@@ -1032,7 +1060,7 @@ test('POS asocia el cliente identificado al confirmar y el comprobante sin clien
   const invalid = await request(app).post(`/api/ventas/${legacy.body.data.id}/confirmar`).set(auth(tokens.cashier)).send({ customerId: 'abc' });
   assert.equal(invalid.status, 422);
   assert.equal((await request(app).get('/api/clientes/999999/fidelizacion').set(auth(tokens.cashier))).status, 404);
-  assert.equal((await request(app).get(`/api/clientes/${customer}/fidelizacion`).set(auth(tokens.warehouse))).status, 403);
+  assert.equal((await request(app).get(`/api/clientes/${customer}/fidelizacion`)).status, 401);
 });
 
 test('reportes de análisis: cinco bloques sobre todos los registros, sin historial por consulta interactiva', async () => {
@@ -1126,7 +1154,7 @@ test('clientes: alta con consentimiento, historial de dos años, contador anual 
   assert.equal(created.body.data.stats.purchases, 0);
   assert.equal((await create({ name: 'Otra', dni: '45556667', consent: true })).body.code, 'CUSTOMER_DUPLICATE');
   assert.equal((await create({ name: 'Mala', dni: '123', consent: true })).status, 422);
-  assert.equal((await request(app).get('/api/clientes').set(auth(tokens.warehouse))).status, 403);
+  assert.equal((await request(app).get('/api/clientes')).status, 401);
 
   // Una compra del año en curso y otra del año anterior (historial de dos años).
   const current = await paidSale({ customerId });
@@ -1212,7 +1240,7 @@ test('historial de ventas: filtros, detalle con cliente, alcance por cajero y se
   const demo = await request(app).get('/api/ventas/historial?dataset=demo').set(auth(tokens.admin));
   assert.ok(demo.body.data.rows.every((row) => row.demo));
   assert.equal((await request(app).get('/api/ventas/historial?dataset=otro').set(auth(tokens.admin))).status, 422);
-  assert.equal((await request(app).get('/api/ventas/historial').set(auth(tokens.warehouse))).status, 403);
+  assert.equal((await request(app).get('/api/ventas/historial')).status, 401);
 });
 
 test('exportación de análisis indica el periodo en el nombre del archivo', async () => {
@@ -1284,7 +1312,7 @@ test('panel principal: refleja de inmediato una venta confirmada y un movimiento
   const stock = (await pool.query('SELECT i.stock_actual AS stock, i.stock_minimo AS minimum FROM inventario i WHERE i.id_producto=$1', [ids.rice])).rows[0];
   const pendingBefore = (await pool.query(`SELECT count(*)::int AS n FROM alerta_stock WHERE estado='PENDIENTE'`)).rows[0].n;
   const quantity = Math.max(1, Number(stock.stock) - Number(stock.minimum));
-  const movement = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+  const movement = await request(app).post('/api/inventario/movimientos').set(auth(tokens.admin))
     .send({ productId: ids.rice, type: 'AJUSTE', adjustment: 'NEGATIVO', quantity, reason: 'Conteo físico (prueba de indicadores)' });
   assert.equal(movement.status, 201, JSON.stringify(movement.body));
   const pendingAfter = (await pool.query(`SELECT count(*)::int AS n FROM alerta_stock WHERE estado='PENDIENTE'`)).rows[0].n;
@@ -1465,13 +1493,13 @@ async function paidDraft(productId, quantity) {
 }
 
 test('H1 venta cobrada que pierde el stock: bloquea el cierre y se anula con devolución trazable', async () => {
-  const product = await request(app).post('/api/productos').set(auth(tokens.inventory))
+  const product = await request(app).post('/api/productos').set(auth(tokens.admin))
     .send({ categoryId: 1, name: 'Producto carrera H1', price: 5, minimumStock: 0, initialStock: 3 });
   assert.equal(product.status, 201);
   const productId = product.body.data.id;
   const sale = await paidDraft(productId, 3);
   // Otra operación se lleva el stock antes de confirmar (lo que en PostgreSQL real hace una venta concurrente).
-  await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+  await request(app).post('/api/inventario/movimientos').set(auth(tokens.admin))
     .send({ productId, type: 'AJUSTE', adjustment: 'NEGATIVO', quantity: 3, reason: 'Venta en otra caja (simulada)' }).expect(201);
   const confirm = await request(app).post(`/api/ventas/${sale.id}/confirmar`).set(auth(tokens.cashier));
   assert.equal(confirm.status, 409); assert.equal(confirm.body.code, 'INSUFFICIENT_STOCK');
@@ -1487,7 +1515,7 @@ test('H1 venta cobrada que pierde el stock: bloquea el cierre y se anula con dev
   // Validaciones y permisos.
   assert.equal((await request(app).post(`/api/ventas/${sale.id}/devolucion`).set(auth(tokens.cashier)).send({ reason: 'x' })).status, 422);
   assert.equal((await request(app).post(`/api/ventas/${sale.id}/devolucion`).set(auth(tokens.secondCashier)).send({ reason: 'Sin stock' })).status, 404);
-  assert.equal((await request(app).post(`/api/ventas/${sale.id}/devolucion`).set(auth(tokens.inventory)).send({ reason: 'Sin stock' })).status, 403);
+  assert.equal((await request(app).post(`/api/ventas/${sale.id}/devolucion`).set(auth(tokens.inventory)).send({ reason: 'Sin stock' })).status, 404); // desde 014 jtorres es otro cajero
   assert.equal((await request(app).post(`/api/ventas/${sale.id}/devolucion`).send({ reason: 'Sin stock' })).status, 401);
 
   const refunded = await request(app).post(`/api/ventas/${sale.id}/devolucion`).set(auth(tokens.cashier)).send({ reason: 'Stock agotado por otra venta' });
@@ -1554,19 +1582,19 @@ test('H1 una venta sin pagos no usa la devolución; un administrador puede devol
 });
 
 test('H2/H3 movimientos con dirección y saldo; el stock inicial genera el movimiento de apertura', async () => {
-  const created = await request(app).post('/api/productos').set(auth(tokens.inventory))
+  const created = await request(app).post('/api/productos').set(auth(tokens.admin))
     .send({ categoryId: 1, code: 'H3-APERTURA', name: 'Producto apertura', price: 2, minimumStock: 1, initialStock: 7 });
   assert.equal(created.status, 201);
   const productId = created.body.data.id;
   const opening = (await pool.query('SELECT tipo_movimiento,cantidad,direccion,stock_resultante,referencia FROM movimiento_inventario WHERE id_producto=$1', [productId])).rows;
   assert.deepEqual(opening, [{ tipo_movimiento: 'INGRESO', cantidad: 7, direccion: 'ENTRADA', stock_resultante: 7, referencia: `APERTURA-${productId}` }]);
-  const empty = await request(app).post('/api/productos').set(auth(tokens.inventory))
+  const empty = await request(app).post('/api/productos').set(auth(tokens.admin))
     .send({ categoryId: 1, code: 'H3-SIN-STOCK', name: 'Producto sin stock', price: 2, minimumStock: 0 });
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM movimiento_inventario WHERE id_producto=$1', [empty.body.data.id])).rows[0].n, 0);
 
-  const down = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+  const down = await request(app).post('/api/inventario/movimientos').set(auth(tokens.admin))
     .send({ productId, type: 'AJUSTE', adjustment: 'NEGATIVO', quantity: 2, reason: 'Merma' });
-  const up = await request(app).post('/api/inventario/movimientos').set(auth(tokens.inventory))
+  const up = await request(app).post('/api/inventario/movimientos').set(auth(tokens.admin))
     .send({ productId, type: 'AJUSTE', adjustment: 'POSITIVO', quantity: 4, reason: 'Conteo' });
   assert.equal(down.body.data.direction, 'SALIDA'); assert.equal(down.body.data.resultingStock, 5);
   assert.equal(up.body.data.direction, 'ENTRADA'); assert.equal(up.body.data.resultingStock, 9);
@@ -1594,42 +1622,42 @@ test('H2/H3 movimientos con dirección y saldo; el stock inicial genera el movim
 test('H6 SKU automático NM-000001 opcional, sin duplicados y sin tocar códigos existentes', async () => {
   const existing = (await pool.query('SELECT id_producto,codigo_barra FROM producto ORDER BY id_producto')).rows;
   const base = { categoryId: 1, price: 3, minimumStock: 0 };
-  const first = await request(app).post('/api/productos').set(auth(tokens.inventory)).send({ ...base, name: 'SKU auto 1' });
+  const first = await request(app).post('/api/productos').set(auth(tokens.admin)).send({ ...base, name: 'SKU auto 1' });
   assert.equal(first.status, 201);
   assert.match(first.body.data.code, /^NM-\d{6}$/);
   const n = Number(first.body.data.code.slice(3));
   // Un código manual que coincide con el siguiente valor se respeta y el generador lo salta.
-  const manual = await request(app).post('/api/productos').set(auth(tokens.inventory)).send({ ...base, code: `NM-${String(n + 1).padStart(6, '0')}`, name: 'SKU manual' });
+  const manual = await request(app).post('/api/productos').set(auth(tokens.admin)).send({ ...base, code: `NM-${String(n + 1).padStart(6, '0')}`, name: 'SKU manual' });
   assert.equal(manual.status, 201);
-  const blank = await request(app).post('/api/productos').set(auth(tokens.inventory)).send({ ...base, code: '   ', name: 'SKU auto 2' });
+  const blank = await request(app).post('/api/productos').set(auth(tokens.admin)).send({ ...base, code: '   ', name: 'SKU auto 2' });
   assert.equal(blank.status, 201);
   assert.equal(blank.body.data.code, `NM-${String(n + 2).padStart(6, '0')}`);
-  const burst = await Promise.all([1, 2, 3, 4, 5].map((i) => request(app).post('/api/productos').set(auth(tokens.inventory)).send({ ...base, name: `SKU lote ${i}` })));
+  const burst = await Promise.all([1, 2, 3, 4, 5].map((i) => request(app).post('/api/productos').set(auth(tokens.admin)).send({ ...base, name: `SKU lote ${i}` })));
   assert.ok(burst.every((response) => response.status === 201));
   assert.equal(new Set(burst.map((response) => response.body.data.code)).size, 5);
   assert.equal((await pool.query(`SELECT 1 FROM auditoria WHERE accion='PRODUCTO_CREADO' AND descripcion=$1`, [`Producto ${first.body.data.code} creado (SKU automático)`])).rowCount, 1);
   // Duplicados y edición siguen protegidos; los códigos previos no cambian.
-  assert.equal((await request(app).post('/api/productos').set(auth(tokens.inventory)).send({ ...base, code: first.body.data.code, name: 'Dup' })).body.code, 'DUPLICATE_CODE');
-  assert.equal((await request(app).put(`/api/productos/${first.body.data.id}`).set(auth(tokens.inventory)).send({ code: '' })).status, 422);
+  assert.equal((await request(app).post('/api/productos').set(auth(tokens.admin)).send({ ...base, code: first.body.data.code, name: 'Dup' })).body.code, 'DUPLICATE_CODE');
+  assert.equal((await request(app).put(`/api/productos/${first.body.data.id}`).set(auth(tokens.admin)).send({ code: '' })).status, 422);
   const existingIds = new Set(existing.map((r) => r.id_producto));
   const after = (await pool.query('SELECT id_producto,codigo_barra FROM producto ORDER BY id_producto')).rows.filter((r) => existingIds.has(r.id_producto));
   assert.deepEqual(after, existing);
 });
 
 test('H4 alta y edición de categorías quedan auditadas con usuario y cambios', async () => {
-  const created = await request(app).post('/api/categorias').set(auth(tokens.inventory)).send({ name: 'Categoría auditada H4' });
+  const created = await request(app).post('/api/categorias').set(auth(tokens.admin)).send({ name: 'Categoría auditada H4' });
   assert.equal(created.status, 201);
   const updated = await request(app).put(`/api/categorias/${created.body.data.id}`).set(auth(tokens.admin)).send({ name: 'Categoría H4 editada', active: false });
   assert.equal(updated.status, 200);
   const rows = (await pool.query(`SELECT accion,id_usuario,descripcion FROM auditoria WHERE accion LIKE 'CATEGORIA_%' AND descripcion LIKE $1 ORDER BY id_auditoria`,
     [`Categoría ${created.body.data.id} %`])).rows;
   assert.deepEqual(rows.map((r) => r.accion), ['CATEGORIA_CREADA', 'CATEGORIA_ACTUALIZADA']);
-  assert.equal(rows[0].id_usuario, await cashierId('jtorres'));
+  assert.equal(rows[0].id_usuario, await cashierId('admin'));
   assert.equal(rows[1].id_usuario, await cashierId('admin'));
   assert.match(rows[1].descripcion, /nombre "Categoría auditada H4" -> "Categoría H4 editada".*estado ACTIVO -> INACTIVO/);
   const missing = await request(app).put('/api/categorias/999999').set(auth(tokens.admin)).send({ name: 'Nada que editar' });
   assert.equal(missing.status, 404);
-  const duplicate = await request(app).post('/api/categorias').set(auth(tokens.inventory)).send({ name: 'Categoría H4 editada' });
+  const duplicate = await request(app).post('/api/categorias').set(auth(tokens.admin)).send({ name: 'Categoría H4 editada' });
   assert.equal(duplicate.status, 409);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM auditoria WHERE accion LIKE 'CATEGORIA_%' AND descripcion LIKE $1`, [`Categoría ${created.body.data.id} %`])).rows[0].n, 2);
 });
