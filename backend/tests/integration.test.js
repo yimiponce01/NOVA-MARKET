@@ -1772,3 +1772,54 @@ test('cajas simultáneas: cajas distintas a la vez, una caja con un solo turno y
   await assert.rejects(pool.query('INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial) VALUES ($1,$2,0)', [caja01, (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='admin'")).rows[0].id_usuario]));
   await pool.query("UPDATE cierre_caja SET estado='CERRADA',fecha_cierre=NOW() WHERE estado='ABIERTA'");
 });
+
+test('reportes paginados: 5, 10 o 30 filas, orden estable, totales del conjunto y un solo registro en historial', async () => {
+  const historyCount = async () => Number((await pool.query("SELECT COUNT(*) FROM reporte WHERE tipo='PRODUCTOS'")).rows[0].count);
+  const full = await request(app).get('/api/reportes/productos').set(auth(tokens.admin));
+  assert.equal(full.status, 200);
+  assert.ok(!('pagination' in full.body.data), 'sin parámetros se conserva la respuesta completa');
+  const all = full.body.data.rows;
+  assert.ok(all.length > 5, 'hay más de una página de productos');
+
+  const before = await historyCount();
+  const first = await request(app).get('/api/reportes/productos?page=1&pageSize=5').set(auth(tokens.admin));
+  assert.equal(first.status, 200);
+  assert.equal(first.body.data.rows.length, 5);
+  assert.deepEqual(first.body.data.pagination, { page: 1, pageSize: 5, total: all.length, totalPages: Math.ceil(all.length / 5), from: 1, to: 5 });
+  assert.equal(await historyCount(), before + 1, 'generar registra una vez');
+  const expectedUnits = all.reduce((sum, row) => sum + Number(row.units), 0);
+  assert.equal(first.body.data.totals.units, expectedUnits);
+
+  // Recorrer las páginas con historial=false no duplica, no salta filas y no registra historial.
+  const seen = [];
+  for (let page = 1; page <= Math.ceil(all.length / 5); page += 1) {
+    const response = await request(app).get(`/api/reportes/productos?page=${page}&pageSize=5&historial=false`).set(auth(tokens.admin));
+    assert.equal(response.status, 200);
+    seen.push(...response.body.data.rows.map((row) => row.id));
+    assert.equal(response.body.data.totals.units, expectedUnits, 'los totales no dependen de la página');
+  }
+  assert.deepEqual(seen, all.map((row) => row.id));
+  assert.equal(await historyCount(), before + 1);
+  const last = await request(app).get(`/api/reportes/productos?page=${Math.ceil(all.length / 10)}&pageSize=10&historial=false`).set(auth(tokens.admin));
+  assert.equal(last.body.data.rows.length, all.length - (Math.ceil(all.length / 10) - 1) * 10);
+  assert.equal((await request(app).get('/api/reportes/productos?page=1&pageSize=30&historial=false').set(auth(tokens.admin))).body.data.rows.length, Math.min(30, all.length));
+
+  // Solo 5, 10 o 30; page entero; historial booleano; sin paginación en los análisis.
+  for (const bad of ['pageSize=20', 'pageSize=0', 'pageSize=abc', 'page=0', 'page=1.5', 'historial=talvez']) {
+    const response = await request(app).get(`/api/reportes/productos?${bad}`).set(auth(tokens.admin));
+    assert.equal(response.status, 422, bad);
+  }
+  assert.equal((await request(app).get('/api/reportes/resumen?page=1&pageSize=5').set(auth(tokens.admin))).status, 422);
+
+  // Los filtros de fecha se aplican al conjunto paginado y se devuelven.
+  const filtered = await request(app).get('/api/reportes/ventas?page=1&pageSize=5&from=2000-01-01&to=2000-01-31&historial=false').set(auth(tokens.admin));
+  assert.equal(filtered.status, 200);
+  assert.deepEqual(filtered.body.data.filters, { from: '2000-01-01', to: '2000-01-31' });
+  assert.equal(filtered.body.data.pagination.total, 0);
+  assert.equal(filtered.body.data.pagination.from, 0);
+
+  // Solo el administrador.
+  for (const token of [tokens.cashier, tokens.worker]) {
+    assert.equal((await request(app).get('/api/reportes/productos?page=1&pageSize=5').set(auth(token))).status, 403);
+  }
+});

@@ -1,11 +1,12 @@
-import { Archive, BarChart3, Download, Plus, Search, Settings, ShieldCheck, Users } from 'lucide-react';
+import { Plus, Search, ShieldCheck } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
 import { useApi, useQuery } from '../hooks/useApi.js';
-import { dateTime, money } from '../utils/format.js';
+import { dateTime } from '../utils/format.js';
 import { isFeatureEnabled } from '../config/appConfig.js';
 import AnalyticsPanel from '../components/analytics/AnalyticsPanel.jsx';
+import ReportsAccordion from '../components/ReportsAccordion.jsx';
 
 const tabs = [
   ['/admin/usuarios', 'Usuarios y roles'],
@@ -49,43 +50,10 @@ function UsersSection() {
 
 function ReportsSection() {
   const api = useApi();
-  const [reports, setReports] = useState({});
-  const [loading, setLoading] = useState('');
   const [toast, setToast] = useState({ message: '', type: 'success' });
   const canExport = isFeatureEnabled('reportExport');
-  const generate = async (type) => {
-    setLoading(type);
-    try { setReports({ ...reports, [type]: await api(`/reportes/${type}`) }); }
-    finally { setLoading(''); }
-  };
-  const exportReport = async (type) => {
-    const key = `export-${type}`;
-    setLoading(key);
-    try {
-      const { blob, filename } = await api(`/reportes/${type}/export`, { responseType: 'file' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setToast({ message: error.message, type: 'error' });
-    } finally {
-      setLoading('');
-    }
-  };
-  const definitions = [
-    ['ventas', 'Reporte de ventas', 'Transacciones, unidades y montos por fecha', BarChart3],
-    ['productos', 'Reporte de productos', 'Unidades y monto por producto', Archive],
-    ['inventario', 'Reporte de inventario', 'Stock, mínimos y valorización', Settings],
-    ['caja', 'Reporte de caja', 'Turnos, esperados y diferencias', ShieldCheck],
-  ];
   return <div className="page-stack"><Header title="Reportes" description="Resultados calculados desde datos persistidos." />
-    <div className="reports-grid">{definitions.map(([type, name, description, Icon]) => <article className="panel report-card" key={type}><span><Icon /></span><h3>{name}</h3><p>{description}</p><Button className="btn-full" disabled={loading === type || loading === `export-${type}`} onClick={() => generate(type)}>{loading === type ? 'Generando…' : 'Generar reporte'}</Button>{canExport && <Button variant="secondary" className="btn-full" disabled={loading === type || loading === `export-${type}`} onClick={() => exportReport(type)}><Download />{loading === `export-${type}` ? 'Exportando…' : 'Exportar CSV'}</Button>}{reports[type] && <Badge>{reports[type].rows.length} registros</Badge>}</article>)}</div>
-    {Object.entries(reports).map(([type, report]) => <section className="panel" key={type}><div className="panel-heading"><div><h3>Resultado: {type}</h3><p>Generado {dateTime(report.generatedAt)}</p></div></div><div className="report-json">{report.rows.slice(0, 20).map((row, index) => <div key={index}>{Object.entries(row).map(([key, value]) => <span key={key}><small>{key}</small><strong>{typeof value === 'number' && /total|value|amount/i.test(key) ? money(value) : String(value ?? '—')}</strong></span>)}</div>)}</div></section>)}
+    <ReportsAccordion api={api} canExport={canExport} onError={(message) => setToast({ message, type: 'error' })} />
     <AnalyticsPanel api={api} canExport={canExport} onError={(message) => setToast({ message, type: 'error' })} />
     <Toast {...toast} />
   </div>;

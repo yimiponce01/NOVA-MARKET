@@ -186,23 +186,81 @@ export async function listReportHistory(filters) {
   };
 }
 
+// Paginación de los cuatro reportes base: solo 5, 10 o 30 filas por página.
+export const REPORT_PAGE_SIZES = Object.freeze([5, 10, 30]);
+const PAGINATED_REPORTS = new Set(['ventas', 'productos', 'inventario', 'caja']);
+// Columnas que se suman en "totales" (sobre todo el conjunto filtrado, no sobre la página).
+const reportTotalColumns = new Map([
+  ['ventas', ['transactions', 'units', 'total']],
+  ['productos', ['units', 'total']],
+  ['inventario', ['stock', 'value']],
+  ['caja', ['cashPayments', 'cardPayments', 'yapePayments', 'plinPayments', 'refunds', 'diferencia']],
+]);
+const CONTROL_PARAMS = ['page', 'pageSize', 'historial'];
+
+function parsePagination(type, filters) {
+  const wanted = filters?.page !== undefined || filters?.pageSize !== undefined;
+  if (!wanted) return null;
+  if (!PAGINATED_REPORTS.has(type)) {
+    throw new AppError('La paginación solo está disponible para los reportes de ventas, productos, inventario y caja.', 422, 'VALIDATION_ERROR');
+  }
+  const pageSize = filters.pageSize === undefined ? 5 : Number(filters.pageSize);
+  if (!REPORT_PAGE_SIZES.includes(pageSize)) {
+    throw new AppError('pageSize debe ser 5, 10 o 30.', 422, 'VALIDATION_ERROR');
+  }
+  const page = filters.page === undefined ? 1 : Number(filters.page);
+  if (!Number.isInteger(page) || page < 1 || page > 100000) {
+    throw new AppError('page debe ser un entero mayor o igual a 1.', 422, 'VALIDATION_ERROR');
+  }
+  return { page, pageSize };
+}
+
+function parseHistoryFlag(value) {
+  if (value === undefined) return undefined;
+  if (['false', '0'].includes(String(value))) return false;
+  if (['true', '1'].includes(String(value))) return undefined;
+  throw new AppError('historial debe ser true o false.', 422, 'VALIDATION_ERROR');
+}
+
 /**
  * Genera un reporte con su estrategia. Las cuatro estrategias originales
  * registran cada generación en reporte; las de análisis solo registran cuando
  * se exportan (record: true), para no llenar el historial con consultas
- * interactivas.
+ * interactivas. Con page/pageSize la estrategia sigue calculando el conjunto
+ * completo (orden estable) y aquí se devuelve solo la página pedida, con el
+ * total de filas y los totales de todo el conjunto filtrado. historial=false
+ * evita registrar los cambios de página como generaciones nuevas.
  */
-export async function report(type, filters, userId, queryExecutor = query, { record, now = new Date() } = {}) {
+export async function report(type, filters = {}, userId, queryExecutor = query, { record, now = new Date() } = {}) {
   const strategy = reportStrategies.get(type);
   if (!strategy) throw new AppError('Tipo de reporte no válido.', 404, 'REPORT_NOT_FOUND');
+  const pagination = parsePagination(type, filters);
+  const historyFlag = parseHistoryFlag(filters?.historial);
+  const strategyFilters = Object.fromEntries(Object.entries(filters || {}).filter(([key]) => !CONTROL_PARAMS.includes(key)));
 
-  const { rows, ...extra } = ReportStrategy.normalize(await strategy.generate(filters, queryExecutor, { now }));
-  if (record ?? strategy.recordsHistory) {
+  const { rows, ...extra } = ReportStrategy.normalize(await strategy.generate(strategyFilters, queryExecutor, { now }));
+  if (record ?? historyFlag ?? strategy.recordsHistory) {
     // reporte.tipo es VARCHAR(20): 'PRODUCTOS-ANALISIS' y 'DEMANDA-INVENTARIO' caben.
     await queryExecutor(`INSERT INTO reporte(id_usuario,nombre,tipo,descripcion) VALUES ($1,$2,$3,$4)`,
       [userId, `Reporte de ${type}`, type.toUpperCase(), `Registros generados: ${rows.length}`]);
   }
-  return { type, generatedAt: new Date().toISOString(), ...extra, rows };
+  if (!pagination) return { type, generatedAt: new Date().toISOString(), ...extra, rows };
+
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / pagination.pageSize));
+  const offset = (pagination.page - 1) * pagination.pageSize;
+  const totals = Object.fromEntries((reportTotalColumns.get(type) || [])
+    .map((column) => [column, Math.round(rows.reduce((sum, row) => sum + Number(row[column] || 0), 0) * 100) / 100]));
+  return {
+    type,
+    generatedAt: new Date().toISOString(),
+    ...extra,
+    filters: { from: strategyFilters.from || null, to: strategyFilters.to || null },
+    pagination: { page: pagination.page, pageSize: pagination.pageSize, total, totalPages,
+      from: total ? Math.min(offset + 1, total) : 0, to: Math.min(offset + pagination.pageSize, total) },
+    totals,
+    rows: rows.slice(offset, offset + pagination.pageSize),
+  };
 }
 
 function csvCell(value) {
@@ -222,7 +280,8 @@ export async function exportReportCsv(type, filters, userId, {
   }
   // Reuse the report operation so its filters, strategy, and one history insert
   // remain the same for JSON and CSV exports.
-  const generated = await report(type, filters, userId, queryExecutor, { record: true });
+  const { page: _page, pageSize: _pageSize, historial: _historial, ...exportFilters } = filters || {};
+  const generated = await report(type, exportFilters, userId, queryExecutor, { record: true });
   const rows = generated.rows;
   const columns = rows.length ? Object.keys(rows[0]) : reportColumns.get(type) || [];
   const csv = columns.length

@@ -33,7 +33,7 @@ export class CashReportStrategy extends ReportStrategy {
         JOIN pago p ON p.id_venta=v.id_venta AND p.estado='APROBADO'
         GROUP BY cc2.id_cierre
       ) pagos ON pagos.id_cierre=cc.id_cierre
-      WHERE ${where.join(' AND ')} ORDER BY cc.fecha_apertura DESC`, params);
+      WHERE ${where.join(' AND ')} ORDER BY cc.fecha_apertura DESC,cc.id_cierre DESC`, params);
     return result.rows;
   }
 }
