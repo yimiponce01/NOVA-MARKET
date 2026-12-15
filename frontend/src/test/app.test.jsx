@@ -132,6 +132,9 @@ describe('autenticación Supabase de NOVA MARKET', () => {
     expect(canAccess('CAJERO', '/admin/usuarios')).toBe(false);
     expect(homeForRole('TRABAJADOR')).toBe('/403');
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/api/inventario'))).toBe(false);
+    // Perfil sin flecha desplegable: avatar, nombre y rol; el cierre de sesión sigue en la barra lateral.
+    expect(document.querySelector('.top-user svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
   });
 
   it('el ADMINISTRADOR ve almacén y administración, y puede registrar movimientos y productos', async () => {
@@ -149,6 +152,9 @@ describe('autenticación Supabase de NOVA MARKET', () => {
       expect(screen.getByRole('link', { name })).toBeInTheDocument();
     }
     expect(screen.queryByRole('link', { name: /punto de venta/i })).not.toBeInTheDocument();
+    // Perfil sin flecha desplegable: avatar, nombre y rol; el cierre de sesión sigue en la barra lateral.
+    expect(document.querySelector('.top-user svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
   });
 
   it('cierra la sesión Supabase y elimina la sesión persistida', async () => {

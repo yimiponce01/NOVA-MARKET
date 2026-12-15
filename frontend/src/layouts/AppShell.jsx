@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  Bell, Box, ChevronDown, ClipboardList, History, LayoutDashboard, LogOut, Menu, Moon, ReceiptText, Sun, UserRound,
+  Bell, Box, ClipboardList, History, LayoutDashboard, LogOut, Menu, Moon, ReceiptText, Sun, UserRound,
   Settings, ShoppingCart, Truck, Users, WalletCards, X,
 } from 'lucide-react';
 import Logo from '../components/Logo.jsx';
@@ -88,7 +88,7 @@ export default function AppShell() {
     <main className="app-main">
       <header className="topbar">
         <div className="topbar-title"><button className="mobile-menu" onClick={() => setOpen(true)}><Menu /></button><div><span>OPERACIONES</span><h1>{titles[location.pathname] || 'NOVA MARKET'}</h1></div></div>
-        <div className="topbar-meta"><AmbientMusicControl /><Badge tone="success"><i className="status-dot" />API conectada</Badge><div className="top-user"><div className="avatar">{initials}</div><span><strong>{user.nombre} {user.apellido}</strong><small>{user.rol.replaceAll('_', ' ')}</small></span><ChevronDown /></div></div>
+        <div className="topbar-meta"><AmbientMusicControl /><Badge tone="success"><i className="status-dot" />API conectada</Badge><div className="top-user"><div className="avatar">{initials}</div><span><strong>{user.nombre} {user.apellido}</strong><small>{user.rol.replaceAll('_', ' ')}</small></span></div></div>
       </header>
       <div className="page-content"><Outlet /></div>
     </main>
