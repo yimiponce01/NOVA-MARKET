@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient.js';
+import { clearRecovery, getRecoveryUser, isRecoverySession, markRecovery } from './passwordRecovery.js';
 
 export const supabaseAuth = {
   async getSession() {
@@ -13,8 +14,14 @@ export const supabaseAuth = {
   },
 
   async signIn(email, password) {
+    // Entrar con contraseña termina una recuperación pendiente; si falla, se conserva.
+    const recoveryUser = getRecoveryUser();
+    clearRecovery();
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) throw error;
+    if (error) {
+      markRecovery(recoveryUser);
+      throw error;
+    }
     if (!data.session?.access_token) throw new Error('Supabase no devolvió una sesión de acceso.');
     return data.session;
   },
@@ -54,8 +61,12 @@ export const supabaseAuth = {
   },
 
   async updatePassword(password) {
+    // updateUser cambia la cuenta de la sesión activa: debe ser la del enlace de recuperación.
+    const session = await this.getSession();
+    if (!isRecoverySession(session)) throw new Error('El enlace no está activo o venció. Solicita uno nuevo.');
     const { data, error } = await supabase.auth.updateUser({ password });
     if (error) throw error;
+    if (data.user?.id !== session.user.id) throw new Error('Supabase no confirmó el cambio de contraseña. Inténtalo de nuevo.');
     return data.user;
   },
 

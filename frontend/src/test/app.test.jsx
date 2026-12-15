@@ -104,9 +104,8 @@ describe('autenticación Supabase de NOVA MARKET', () => {
 
   it('restablece la contraseña usando la sesión de recuperación del cliente Supabase', async () => {
     localStorage.setItem(storageKey, JSON.stringify(authSession()));
-    fetch.mockImplementation((url) => String(url).includes('/api/auth/me')
-      ? jsonResponse({ success: true, data: profile })
-      : jsonResponse({ user: testUser() }));
+    localStorage.setItem('nova-password-recovery', 'auth-user-uuid');
+    fetch.mockImplementation(() => jsonResponse(testUser()));
     window.history.pushState({}, '', '/restablecer-contrasena'); render(<App />);
     fireEvent.change(await screen.findByLabelText(/nueva contraseña/i), { target: { value: 'NewSafePass123' } });
     fireEvent.change(screen.getByLabelText(/confirmar contraseña/i), { target: { value: 'NewSafePass123' } });

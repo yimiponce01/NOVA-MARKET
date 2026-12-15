@@ -1,5 +1,9 @@
 # Changelog
 
+## Recuperación de contraseña
+
+- La sesión del enlace de recuperación solo permite cambiar la contraseña de su propia cuenta: no consulta el perfil, no da acceso a la aplicación y se cierra al terminar. Antes, una cuenta sin perfil perdía la sesión antes de guardar, y un enlace vencido podía cambiar la contraseña de otra cuenta abierta en el navegador.
+
 ## Ajustes DEMO del contador anual de compras
 
 - Migración 016: tabla `ajuste_compras_demo`, separada de `venta`. El contador anual del cliente muestra compras reales + ajuste DEMO, con el desglose visible. No afecta a ventas, caja, stock, reportes ni hitos de fidelidad del punto de venta. Aplícala antes de desplegar este backend.

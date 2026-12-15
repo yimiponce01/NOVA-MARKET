@@ -49,7 +49,7 @@ En Supabase Dashboard → Authentication → URL Configuration:
 - Habilita confirmación de correo para altas públicas.
 - Configura SMTP de producción y personaliza las plantillas **Confirm signup** y **Reset Password**. Incluye el enlace de Supabase (`{{ .ConfirmationURL }}`) para conservar el token de un solo uso.
 
-El alta pública no permite elegir rol. El trigger de PostgreSQL asigna CAJERO, sin leer el rol de los metadatos; si no puede crear el perfil, el alta en Auth también falla. El restablecimiento requiere una sesión de recuperación válida y actualiza la contraseña en Auth.
+El alta pública no permite elegir rol. El trigger de PostgreSQL asigna CAJERO, sin leer el rol de los metadatos; si no puede crear el perfil, el alta en Auth también falla. El restablecimiento requiere la sesión del enlace de recuperación (`frontend/src/services/passwordRecovery.js`) y actualiza la contraseña en Auth; esa sesión no da acceso a la aplicación y se cierra al terminar.
 
 ## Administración y permisos
 

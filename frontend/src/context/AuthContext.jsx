@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../services/apiClient.js';
 import { subscribeAuth, supabaseAuth } from '../services/supabaseAuth.js';
+import { clearRecovery, isRecoverySession, markRecovery } from '../services/passwordRecovery.js';
 import { AuthContext } from './authContext.js';
 
 /** Errores de /auth/me que significan "esta identidad no puede entrar": se cierra la sesión de Supabase. */
@@ -52,7 +53,17 @@ export function AuthProvider({ children }) {
     if (!authSession?.access_token) {
       generation.current += 1;
       inFlight.current = null;
+      clearRecovery();
       commit({ status: 'anonymous', session: null, error: current.error });
+      return null;
+    }
+    // Enlace de recuperación: no es un inicio de sesión. No se consulta el perfil (una cuenta
+    // sin perfil recibía 403 y se cerraba la sesión antes de guardar la contraseña) ni se da acceso.
+    if (event === 'PASSWORD_RECOVERY') markRecovery(authSession.user?.id);
+    if (isRecoverySession(authSession)) {
+      generation.current += 1;
+      inFlight.current = null;
+      commit({ status: 'anonymous', session: null, error: null, recovery: true });
       return null;
     }
     if (current.status === 'authenticated') {
@@ -123,6 +134,7 @@ export function AuthProvider({ children }) {
     session: state.session,
     status: state.status,
     checking: state.status === 'checking',
+    recovery: Boolean(state.recovery),
     authError: state.error,
     login,
     logout,
