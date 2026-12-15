@@ -1,4 +1,4 @@
-import { Plus, Search, ShieldCheck } from 'lucide-react';
+import { Archive, Plus, Search, Settings, ShieldCheck } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useState } from 'react';
 import { Badge, Button, InlineMessage, Modal, PageState, Toast } from '../components/ui.jsx';
