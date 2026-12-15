@@ -1,12 +1,17 @@
 # Changelog
 
+## Hito de 500 compras con ajustes DEMO
+
+- Los ajustes DEMO (`ajuste_compras_demo`) también cuentan para los hitos de fidelidad del punto de venta y para `/clientes/:id/fidelizacion`, siempre desglosados como DEMO. Siguen sin afectar a ventas, caja, stock, pagos ni reportes. Esto sustituye lo indicado en la cabecera de la migración 016 sobre los hitos.
+- `/api/health` informa el commit desplegado en Render (`commit`).
+
 ## Recuperación de contraseña
 
 - La sesión del enlace de recuperación solo permite cambiar la contraseña de su propia cuenta: no consulta el perfil, no da acceso a la aplicación y se cierra al terminar. Antes, una cuenta sin perfil perdía la sesión antes de guardar, y un enlace vencido podía cambiar la contraseña de otra cuenta abierta en el navegador.
 
 ## Ajustes DEMO del contador anual de compras
 
-- Migración 016: tabla `ajuste_compras_demo`, separada de `venta`. El contador anual del cliente muestra compras reales + ajuste DEMO, con el desglose visible. No afecta a ventas, caja, stock, reportes ni hitos de fidelidad del punto de venta. Aplícala antes de desplegar este backend.
+- Migración 016: tabla `ajuste_compras_demo`, separada de `venta`. El contador anual del cliente muestra compras reales + ajuste DEMO, con el desglose visible. No afecta a ventas, caja, stock ni reportes. Aplícala antes de desplegar este backend.
 
 ## Cajas simultáneas, reportes paginados y correcciones de datos
 

@@ -39,7 +39,7 @@ function useCountUp(target) {
  * verde y dorada. La música empieza sola; si el navegador lo bloquea, se
  * ofrece el botón para reproducirla.
  */
-export default function LoyaltyCelebration({ name, purchases, milestone, onClose }) {
+export default function LoyaltyCelebration({ name, purchases, registeredPurchases, demoAdjustment = 0, milestone, onClose }) {
   const song = useCelebrationAudio(LOYALTY_SONG_URL);
   const { start, stop, setMuted } = song;
   const count = useCountUp(purchases);
@@ -93,6 +93,7 @@ export default function LoyaltyCelebration({ name, purchases, milestone, onClose
         <span aria-hidden="true">compras acumuladas</span>
         <span className="loyalty-sr">{numberFormat.format(purchases)} compras acumuladas</span>
       </div>
+      {demoAdjustment > 0 && <p className="loyalty-status">Incluye {numberFormat.format(demoAdjustment)} compras DEMO (ficticias) y {numberFormat.format(registeredPurchases)} reales.</p>}
       <p id="loyalty-message" className="loyalty-message">Gracias por tu confianza y por elegirnos en cada compra.</p>
       <div className="loyalty-actions">
         <button type="button" className={`loyalty-audio${song.active && !song.muted ? ' is-playing' : ''}`}

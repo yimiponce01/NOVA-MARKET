@@ -323,14 +323,15 @@ export default function PosPage() {
     }
     const loyalty = result.loyalty;
     if (loyalty?.celebrated && loyalty.milestone) {
-      setLoyaltyCelebration({ name: result.customer.name, purchases: loyalty.purchases, milestone: loyalty.milestone });
+      setLoyaltyCelebration({ name: result.customer.name, purchases: loyalty.purchases, registeredPurchases: loyalty.registeredPurchases, demoAdjustment: loyalty.demoAdjustment, milestone: loyalty.milestone });
     }
   };
 
   const loyaltyNote = (result) => {
     const loyalty = result.loyalty;
     if (!loyalty) return '';
-    const purchases = ` Compras acumuladas: ${count(loyalty.purchases)}.`;
+    const demo = loyalty.demoAdjustment ? ` (${count(loyalty.registeredPurchases)} reales + ${count(loyalty.demoAdjustment)} DEMO)` : '';
+    const purchases = ` Compras acumuladas: ${count(loyalty.purchases)}${demo}.`;
     if (result.birthday || loyalty.celebrated) return purchases;
     if (loyalty.milestone && loyalty.recognitionUnavailable) return `${purchases} Alcanzó el hito «${loyalty.milestone.title}»; su celebración se activará cuando se habilite el registro de reconocimientos.`;
     if (loyalty.milestone && loyalty.recognized) return `${purchases} ${loyalty.milestone.title}: reconocimiento ya entregado.`;

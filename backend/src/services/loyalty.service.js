@@ -8,6 +8,8 @@ import { businessDate, businessRangeUtc } from '../utils/business-time.js';
  * Cuenta las ventas PAGADAS asociadas al cliente dentro del año comercial de
  * Lima (1 de enero 00:00 a 31 de diciembre 24:00, hora de Lima). Las ventas
  * DEMO cuentan para clientes DEMO; el desglose real/DEMO se informa aparte.
+ * Los ajustes DEMO (ajuste_compras_demo, 016) también suman al contador y a los
+ * hitos, siempre desglosados (demoAdjustment). No son ventas: los reportes no los usan.
  * Usa el índice parcial idx_venta_cliente_pagada (migración 011).
  */
 export const LOYALTY_GOAL = 500;
@@ -47,14 +49,17 @@ export async function customerLoyalty(customerId, { year = loyaltyYear(), queryE
     FROM venta WHERE id_cliente = $1 AND estado = 'PAGADA' AND fecha_hora >= $2::timestamp AND fecha_hora < $3::timestamp`,
   [customerId, start, end]);
   const { purchases, realPurchases } = counts.rows[0];
+  const adjustment = await queryExecutor('SELECT cantidad FROM ajuste_compras_demo WHERE id_cliente = $1 AND anio = $2', [customerId, year]);
+  const demoAdjustment = Number(adjustment.rows[0]?.cantidad || 0);
   return {
     customerId: Number(customer.rows[0].id),
     name: fullName(customer.rows[0]),
     demoCustomer: customer.rows[0].demo === true,
     year,
-    ...loyaltyProgress(Number(purchases)),
+    ...loyaltyProgress(Number(purchases) + demoAdjustment),
     realPurchases: Number(realPurchases),
     demoPurchases: Number(purchases) - Number(realPurchases),
+    demoAdjustment,
   };
 }
 
@@ -86,7 +91,8 @@ export async function topLoyalCustomers({ year = loyaltyYear(), dataset = 'real'
 // Hitos de fidelidad (celebración en el POS).
 //
 // Se cuentan TODAS las ventas PAGADAS asociadas al cliente, de cualquier año y
-// procedencia. El contador nunca se guarda: se calcula desde public.venta. La
+// procedencia, más sus ajustes DEMO (ficticios, ajuste_compras_demo). El contador
+// nunca se guarda: se calcula en cada consulta. La
 // tabla reconocimiento_fidelidad (migración 012) solo registra qué hito ya se
 // celebró, para no repetirlo.
 export const LOYALTY_MILESTONES = Object.freeze([
@@ -123,6 +129,13 @@ export class LoyaltyMilestoneService {
     return Number(result.rows[0]?.purchases || 0);
   }
 
+  /** Unidades ficticias de demostración del cliente (0 si no tiene ajustes). */
+  async countDemoAdjustment(db, customerId) {
+    const result = await db.query(`SELECT COALESCE(SUM(cantidad), 0)::int AS adjustment FROM public.ajuste_compras_demo
+      WHERE id_cliente = $1`, [customerId]);
+    return Number(result.rows[0]?.adjustment || 0);
+  }
+
   /**
    * Registra el hito si todavía no se celebró ese hito ni uno superior.
    * Devuelve true solo para la consulta que lo registró (UNIQUE + ON CONFLICT
@@ -153,7 +166,10 @@ export class LoyaltyMilestoneService {
    * para la siguiente consulta que no sea su cumpleaños.
    */
   async evaluate(customerId, { record = true } = {}) {
-    const purchases = await this.runTransaction((db) => this.countPurchases(db, customerId));
+    const [registeredPurchases, demoAdjustment] = await this.runTransaction(async (db) => [
+      await this.countPurchases(db, customerId), await this.countDemoAdjustment(db, customerId),
+    ]);
+    const purchases = registeredPurchases + demoAdjustment;
     const milestone = milestoneFor(purchases);
     const response = {
       purchases,
@@ -161,6 +177,8 @@ export class LoyaltyMilestoneService {
       nextMilestone: nextMilestoneAfter(purchases),
       celebrated: false,
       recognized: false,
+      // Desglose solo si hay ajuste: la interfaz debe identificar las compras DEMO.
+      ...(demoAdjustment ? { registeredPurchases, demoAdjustment } : {}),
     };
     if (!milestone) return response;
     try {

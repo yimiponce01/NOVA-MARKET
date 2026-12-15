@@ -321,6 +321,25 @@ describe('POS: un nuevo hito tras una compra pagada', () => {
     expect(state.identifyBodies).toEqual([{ dni: '70000500', consent: false }, { dni: '70000500', consent: false }]);
   });
 
+  it('identifica las compras DEMO en el aviso del cliente y en la celebración', async () => {
+    let call = 0;
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/caja/estado') return { cashRegisterId: 1 };
+      if (path === '/productos') return [];
+      call += 1;
+      const base = { status: 'IDENTIFIED', customer: { id: 57, name: 'Con Ajuste', dni: '70000093' }, birthday: false, celebrated: false };
+      return call === 1
+        ? { ...base, loyalty: { purchases: 499, registeredPurchases: 93, demoAdjustment: 406, milestone: null, nextMilestone: { threshold: 500, title: 'Cliente más fiel', remaining: 1 }, celebrated: false, recognized: false } }
+        : { ...base, loyalty: loyalty({ purchases: 500, registeredPurchases: 94, demoAdjustment: 406, celebrated: true }) };
+    });
+    render(<PosPage />);
+    fireEvent.change(await screen.findByLabelText('DNI del cliente'), { target: { value: '70000093' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar cliente' }));
+    expect(await screen.findByText(/Compras acumuladas: 499 \(93 reales \+ 406 DEMO\)\. Faltan 1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar cliente' }));
+    expect(await screen.findByText('Incluye 406 compras DEMO (ficticias) y 94 reales.')).toBeInTheDocument();
+  });
+
   it('la compra 500 cuya respuesta se perdió también lanza la celebración al recuperarla', async () => {
     const state = sale500({ confirmResponseLost: true });
     await sellTo500();

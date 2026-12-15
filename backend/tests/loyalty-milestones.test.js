@@ -16,6 +16,7 @@ const NOT_BIRTHDAY = '1991-02-17';
 function fakeDatabase({ loyaltyTable = true } = {}) {
   const customers = new Map();
   const purchases = new Map();
+  const adjustments = new Map();
   const greetings = new Set();
   const recognitions = [];
   const statements = [];
@@ -40,6 +41,7 @@ function fakeDatabase({ loyaltyTable = true } = {}) {
         assert.doesNotMatch(sql, /id_lote_demo/, 'cuenta todas las ventas, sin separar por procedencia');
         return { rows: [{ purchases: purchases.get(params[0]) || 0 }], rowCount: 1 };
       }
+      if (sql.includes('FROM public.ajuste_compras_demo')) return { rows: [{ adjustment: adjustments.get(params[0]) || 0 }], rowCount: 1 };
       if (sql.includes('reconocimiento_fidelidad') && !loyaltyTable) {
         throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
       }
@@ -58,7 +60,7 @@ function fakeDatabase({ loyaltyTable = true } = {}) {
     },
   };
   return {
-    customers, purchases, greetings, recognitions, statements,
+    customers, purchases, adjustments, greetings, recognitions, statements,
     seed({ purchases: count = 0, ...row }) {
       const stored = { id: nextId++, ...row };
       customers.set(row.dni, stored);
@@ -168,6 +170,21 @@ test('caso 7: consultas repetidas y simultáneas del mismo DNI celebran una sola
   assert.deepEqual([later.loyalty.celebrated, later.loyalty.recognized], [false, true]);
   assert.equal(database.recognitions.length, 1);
   assert.equal(database.purchases.get(1), 636, 'el contador histórico no se modifica');
+});
+
+test('ajuste DEMO: 93 reales + 406 DEMO = 499; la compra real siguiente celebra el hito 500 una sola vez', async () => {
+  const database = fakeDatabase();
+  const customer = database.seed({ nombre: 'Con', apellido: 'Ajuste', dni: '10000093', birthDate: NOT_BIRTHDAY, purchases: 93 });
+  database.adjustments.set(customer.id, 406);
+  const service = serviceFor(database);
+  const before = (await identify(service, '10000093')).loyalty;
+  assert.deepEqual([before.purchases, before.registeredPurchases, before.demoAdjustment, before.celebrated, before.nextMilestone.remaining], [499, 93, 406, false, 1]);
+  database.purchases.set(customer.id, 94);
+  const results = await Promise.all([1, 2, 3].map(() => identify(service, '10000093')));
+  assert.equal(results.filter((result) => result.loyalty.celebrated).length, 1);
+  assert.deepEqual([results[0].loyalty.purchases, results[0].loyalty.registeredPurchases, results[0].loyalty.demoAdjustment], [500, 94, 406]);
+  assert.equal((await identify(service, '10000093')).loyalty.celebrated, false);
+  assert.deepEqual(database.recognitions, [{ customerId: customer.id, threshold: 500, count: 500 }]);
 });
 
 test('un hito inferior nunca se celebra después de uno superior (p. ej. tras anular ventas)', async () => {

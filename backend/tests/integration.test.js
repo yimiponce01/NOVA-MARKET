@@ -1246,6 +1246,8 @@ test('ajuste DEMO: suma solo al contador anual del cliente indicado, sin crear v
   const listed = await get('/api/clientes?q=4666000&sort=year');
   assert.equal(listed.total, 2);
   assert.deepEqual(listed.rows.map((row) => [row.id, row.stats.yearPurchases]), [[customerId, 407], [otherId, 0]]);
+  const counter = (await request(app).get(`/api/clientes/${customerId}/fidelizacion`).set(auth(tokens.cashier))).body.data;
+  assert.deepEqual([counter.purchases, counter.realPurchases, counter.demoAdjustment], [407, 1, 406]);
   assert.equal(await snapshot(), tablesBefore, 'ventas, pagos, caja y stock intactos');
   assert.equal(await reports(), reportsBefore, 'el reporte financiero no cambia');
 });

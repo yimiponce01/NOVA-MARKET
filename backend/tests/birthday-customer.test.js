@@ -59,6 +59,7 @@ function fakeDatabase({ failGreeting = false, loyaltyTable = true } = {}) {
         greetings.add(key);
         return { rows: [{ id_felicitacion: greetings.size }], rowCount: 1 };
       }
+      if (sql.includes('FROM public.ajuste_compras_demo')) return { rows: [{ adjustment: 0 }], rowCount: 1 };
       if (/count\(\*\)::int AS purchases FROM public\.venta/.test(sql)) {
         assert.match(sql, /estado = 'PAGADA'/);
         return { rows: [{ purchases: purchases.get(params[0]) || 0 }], rowCount: 1 };

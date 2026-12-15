@@ -52,7 +52,7 @@ curl.exe -s -o NUL -w "%{http_code}\n" https://nova-market-sigma.vercel.app/pos 
 | Node | 24 |
 | Build | `npx --yes pnpm@10.34.3 install --frozen-lockfile` |
 | Start | `node src/server.js` |
-| Health check | `/api/health` (200 con `database: connected`) |
+| Health check | `/api/health` (200 con `database: connected`; `commit` indica la versión desplegada) |
 
 Variables privadas, con los nombres de `backend/.env.supabase.example`:
 - `NODE_ENV=production`;
@@ -75,7 +75,7 @@ Las migraciones 001–016 están aplicadas y registradas con su hash en `schema_
 |---|---|
 | 014 | Solo ADMINISTRADOR y CAJERO; toda cuenta nueva es CAJERO y un correo con perfil no puede apropiarse de él |
 | 015 | Un turno abierto por caja y otro por cajero; alta de CAJA-02 para trabajar con dos cajas a la vez |
-| 016 | Tabla `ajuste_compras_demo`: cantidades ficticias que suman solo al contador anual de la ficha del cliente. Se registran con `scripts/demo-purchase-adjustment.js`; se revierte con `database/rollback/016_demo_purchase_adjustments.sql` |
+| 016 | Tabla `ajuste_compras_demo`: cantidades ficticias que suman al contador anual del cliente y a sus hitos de fidelidad, nunca a ventas ni reportes. Se registran con `scripts/demo-purchase-adjustment.js`; se revierte con `database/rollback/016_demo_purchase_adjustments.sql` |
 
 **Usuario `demo_cajero`:** con `NODE_ENV=production` el inicio de sesión pasa por Supabase Auth. Su contraseña se configura en la identidad de Supabase Auth, no en una variable del backend; `DEMO_USER_PASSWORD` solo la usan los seeds locales. La contraseña nunca va en archivos versionados ni en variables `VITE_*`.
 
