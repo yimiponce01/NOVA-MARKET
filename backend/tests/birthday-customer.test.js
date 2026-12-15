@@ -215,6 +215,21 @@ test('sin clave, con DNI inválido o con el límite agotado no se llama a Scrall
   assert.equal(calls, 3);
 });
 
+test('con maxWaitMs, la consulta espera su turno en Scrall en vez de fallar y nunca supera 2 cada 10 s', async () => {
+  const limiter = createRateLimiter({ windowMs: 10_000, max: 2 });
+  let clock = 0;
+  const sentAt = [];
+  const waits = [];
+  const options = scrallOptions(async () => { sentAt.push(clock); return json(reniec()); }, {
+    limiter, now: () => clock, sleep: async (ms) => { waits.push(ms); clock += ms; }, maxWaitMs: 20_000,
+  });
+  for (let index = 0; index < 5; index += 1) assert.equal((await lookupScrall('12345678', options)).dni, '12345678');
+  assert.deepEqual(sentAt, [0, 0, 10_000, 10_000, 20_000]);
+  assert.deepEqual(waits, [10_000, 10_000]);
+  await lookupScrall('12345678', options);
+  await assert.rejects(lookupScrall('12345678', { ...options, maxWaitMs: 5_000 }), (error) => error.code === 'SCRALL_RATE_LIMITED' && !/límite temporal/i.test(error.message));
+});
+
 test('el limitador no consume cupo cuando la petición no llegó a Scrall (DNS/conexión)', async () => {
   const limiter = createRateLimiter({ max: 2 });
   const refused = async () => { throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }); };

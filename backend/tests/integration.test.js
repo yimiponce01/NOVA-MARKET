@@ -966,6 +966,50 @@ test('identificación de clientes valida DNI y autorización de rol, guarda cons
   } finally { globalThis.fetch = originalFetch; scrallRateLimiter.reset(); }
 });
 
+test('identificación sin cupo por jornada: 100 consultas seguidas de un cajero y el cumpleaños se sigue felicitando', async () => {
+  const { localDateInLima } = await import('../src/services/birthday.service.js');
+  const { automatedIdentificationLimiter, AUTOMATION_PER_MINUTE } = await import('../src/middlewares/identificationLimits.js');
+  const key = `user:${(await pool.query("SELECT id_usuario FROM usuario WHERE usuario='secondcashier'")).rows[0].id_usuario}`;
+  automatedIdentificationLimiter.resetKey(key);
+  const today = localDateInLima(new Date());
+  const other = today.slice(5) === '02-17' ? '1991-02-18' : '1991-02-17';
+  await pool.query(`INSERT INTO cliente(nombre,apellido,dni,fecha_nacimiento) VALUES ('Muchas','Consultas','46680001',$1), ('Cumple','Hoy','46680002',$2)`, [other, `1990-${today.slice(5)}`]);
+  const consult = (dni, token = 'valid-secondcashier') => request(app).post('/api/clientes/identificar').set(auth(token)).send({ dni });
+  try {
+    for (let index = 1; index <= 100; index += 1) {
+      const response = await consult('46680001');
+      assert.deepEqual([response.status, response.body.data.status], [200, 'IDENTIFIED'], `consulta ${index}`);
+    }
+    const birthday = (await consult('46680002')).body.data;
+    assert.deepEqual([birthday.customer.name, birthday.birthday, birthday.celebrated], ['Cumple Hoy', true, true]);
+    assert.equal((await consult('123')).status, 422, 'el DNI se sigue validando');
+
+    // Protección contra bots: el tope es por usuario y no afecta a otro cajero de la misma IP.
+    let last;
+    for (let index = 0; index <= AUTOMATION_PER_MINUTE - 101; index += 1) last = await consult('46680001');
+    assert.deepEqual([last.status, last.body.code], [429, 'AUTOMATED_USE_DETECTED']);
+    assert.equal((await consult('46680001', tokens.cashier)).status, 200);
+  } finally {
+    automatedIdentificationLimiter.resetKey(key);
+    await pool.query('DELETE FROM felicitacion_cumpleanos WHERE id_cliente IN (SELECT id_cliente FROM cliente WHERE dni=$1)', ['46680002']);
+    await pool.query("DELETE FROM cliente WHERE dni IN ('46680001','46680002')");
+  }
+});
+
+test('identificación: los intentos sin sesión válida se limitan por IP; un administrador no puede usarla', async () => {
+  const { rejectedIdentificationLimiter, REJECTED_PER_MINUTE } = await import('../src/middlewares/identificationLimits.js');
+  const addresses = ['::ffff:127.0.0.1', '127.0.0.1', '::1'];
+  const reset = () => addresses.forEach((address) => rejectedIdentificationLimiter.resetKey(address));
+  const attempt = (token) => { const call = request(app).post('/api/clientes/identificar'); return (token ? call.set(auth(token)) : call).send({ dni: '46680009' }); };
+  reset();
+  try {
+    assert.equal((await attempt(tokens.admin)).status, 403);
+    for (let index = 1; index < REJECTED_PER_MINUTE; index += 1) assert.equal((await attempt()).status, 401);
+    const blocked = await attempt();
+    assert.deepEqual([blocked.status, blocked.body.code], [429, 'TOO_MANY_REJECTED_REQUESTS']);
+  } finally { reset(); }
+});
+
 test('cliente local con fecha de nacimiento se felicita una sola vez sin consultar Scrall; otro cliente sí usa Scrall', async () => {
   const { localDateInLima } = await import('../src/services/birthday.service.js');
   const { scrallRateLimiter } = await import('../src/services/scrall.service.js');

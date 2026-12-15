@@ -1,5 +1,9 @@
 # Changelog
 
+## Identificación de clientes sin cupo por jornada
+
+- Quitado el límite de 30 identificaciones cada 24 horas por IP, que compartían todas las cajas. Se conservan la sesión, el rol CAJERO, la validación del DNI, un límite por IP solo para intentos rechazados y un tope por usuario contra automatismos. Los DNI nuevos consecutivos esperan su turno en Scrall en vez de mostrar un error.
+
 ## Hito de 500 compras con ajustes DEMO
 
 - Los ajustes DEMO (`ajuste_compras_demo`) también cuentan para los hitos de fidelidad del punto de venta y para `/clientes/:id/fidelizacion`, siempre desglosados como DEMO. Siguen sin afectar a ventas, caja, stock, pagos ni reportes. Esto sustituye lo indicado en la cabecera de la migración 016 sobre los hitos.

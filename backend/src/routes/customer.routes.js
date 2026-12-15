@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, authorize } from '../middlewares/auth.js';
+import { automatedIdentificationLimiter } from '../middlewares/identificationLimits.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/response.js';
 import { validate } from '../validators/validate.js';
@@ -37,10 +38,13 @@ router.put('/:id', staff, idParams, validate(customerSchema.partial().omit({ con
 router.get('/:id/compras', staff, idParams, asyncHandler(async (req, res) =>
   ok(res, await customers.customerPurchases(req.params.id, req.query), 'Compras del cliente consultadas.')));
 
-// Identificación en el POS y contador de fidelización (solo cajeros, sin cambios).
-router.post('/identificar', authorize('CAJERO'), validate(z.object({ dni: z.string().regex(/^\d{8}$/), consent: z.boolean().optional().default(false) })), asyncHandler(async (req, res) => {
+// Espera máxima por un turno de Scrall (2 consultas cada 10 s por clave); la venta no se bloquea.
+const SCRALL_MAX_WAIT_MS = 20_000;
+
+// Identificación en el POS y contador de fidelización (solo cajeros).
+router.post('/identificar', authorize('CAJERO'), automatedIdentificationLimiter, validate(z.object({ dni: z.string().regex(/^\d{8}$/), consent: z.boolean().optional().default(false) })), asyncHandler(async (req, res) => {
   try {
-    const result = await birthdayService.identify({ ...req.body, lookup: (dni) => lookupScrall(dni) });
+    const result = await birthdayService.identify({ ...req.body, lookup: (dni) => lookupScrall(dni, { maxWaitMs: SCRALL_MAX_WAIT_MS }) });
     return ok(res, result, result.message || 'Cliente identificado.');
   } catch (error) {
     if (!(error instanceof ScrallError)) throw error;

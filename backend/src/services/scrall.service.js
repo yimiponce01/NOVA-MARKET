@@ -67,12 +67,32 @@ export function createRateLimiter({ windowMs = WINDOW_MS, max = MAX_REQUESTS } =
       times.push(now);
       return () => { const index = times.indexOf(now); if (index !== -1) times.splice(index, 1); };
     },
+    /** Milisegundos hasta que se libere un turno. */
+    retryIn(now) {
+      prune(now);
+      return times.length < max ? 0 : Math.max(1, times[0] + windowMs - now);
+    },
     reset() { times.length = 0; },
     get size() { return times.length; },
   };
 }
 
 export const scrallRateLimiter = createRateLimiter();
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** Toma un turno; si no hay, espera hasta maxWaitMs en total. Devuelve null si no lo consigue. */
+async function acquireTurn(limiter, { now, sleep, maxWaitMs }) {
+  let waited = 0;
+  for (;;) {
+    const release = limiter.tryAcquire(now());
+    if (release) return release;
+    const wait = limiter.retryIn(now());
+    if (waited + wait > maxWaitMs) return null;
+    await sleep(wait);
+    waited += wait;
+  }
+}
 
 export function classifyScrallError(error) {
   let current = error;
@@ -182,6 +202,8 @@ export async function lookupScrall(dni, {
   now = Date.now,
   timeoutMs = 5000,
   limiter = scrallRateLimiter,
+  maxWaitMs = 0,
+  sleep = pause,
 } = {}) {
   if (typeof dni !== 'string' || !DNI_PATTERN.test(dni)) {
     throw new ScrallError('SCRALL_INVALID_DNI', 'El DNI debe tener 8 dígitos.');
@@ -189,9 +211,9 @@ export async function lookupScrall(dni, {
   if (!apiKey) {
     throw new ScrallError('SCRALL_NOT_CONFIGURED', 'La consulta externa no está configurada. La venta puede continuar sin identificar al cliente.');
   }
-  const release = limiter.tryAcquire(now());
+  const release = await acquireTurn(limiter, { now, sleep, maxWaitMs });
   if (!release) {
-    throw new ScrallError('SCRALL_RATE_LIMITED', 'Se alcanzó el límite temporal de consultas. Intenta nuevamente en unos segundos o continúa la venta.');
+    throw new ScrallError('SCRALL_RATE_LIMITED', 'El servicio de identidad está atendiendo otras consultas. Puedes continuar la venta o volver a consultar.');
   }
 
   // Un único plazo cubre la conexión y la lectura del cuerpo.

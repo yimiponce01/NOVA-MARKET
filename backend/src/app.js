@@ -14,6 +14,7 @@ import { suppliers, orders } from './routes/procurement.routes.js';
 import { users, admin } from './routes/admin.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
 import customerRoutes from './routes/customer.routes.js';
+import { rejectedIdentificationLimiter } from './middlewares/identificationLimits.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { notFound } from './middlewares/notFound.js';
 import { env } from './config/env.js';
@@ -49,14 +50,8 @@ app.use('/api', catalogRoutes);
 app.use('/api/inventario', inventoryRoutes);
 app.use('/api/caja', cashRoutes);
 app.use('/api/ventas', sales);
-// El límite aplica a la identificación por DNI (consultas externas), no a la gestión de clientes.
-app.use('/api/clientes/identificar', rateLimit({
-  windowMs: 24 * 60 * 60 * 1000,
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, code: 'CUSTOMER_RATE_LIMIT', message: 'Se alcanzó el límite temporal de identificaciones. Puedes continuar la venta y volver a intentarlo más tarde.' },
-}));
+// Solo cuenta intentos rechazados; el tope por usuario está en la ruta, tras autenticar.
+app.use('/api/clientes/identificar', rejectedIdentificationLimiter);
 app.use('/api/clientes', customerRoutes);
 app.use('/api/comprobantes', receipts);
 app.use('/api/proveedores', suppliers);
