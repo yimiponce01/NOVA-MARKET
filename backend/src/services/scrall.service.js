@@ -134,6 +134,36 @@ export function parseScrallCustomer(payload, requestedDni) {
   };
 }
 
+/**
+ * Describe por qué se rechazó una respuesta "found data" SIN incluir ningún valor:
+ * nombres de campo, tipos, longitudes y el patrón de la fecha con cada dígito
+ * sustituido por 9 y cada letra por A. Sirve para diagnosticar el contrato real.
+ */
+export function describeScrallRejection(payload, requestedDni) {
+  const r = payload && typeof payload.result === 'object' && payload.result ? payload.result : null;
+  const shape = (value) => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
+  const mask = (value) => (typeof value === 'string' ? value.replace(/\d/g, '9').replace(/[^\d9\s\-/.:T]/gi, 'A').slice(0, 30) : null);
+  if (!r) return { reason: 'NO_RESULT_OBJECT', resultType: shape(payload?.result) };
+  const dni = r.nuDni ?? r.D_NUDNI;
+  const date = r.feNacimiento ?? r.D_FENACIMIENTO;
+  const names = cleanText(r.preNombres ?? r.D_PRENOMBRES);
+  const surnames = [cleanText(r.apePaterno ?? r.D_APEPATERNO), cleanText(r.apeMaterno ?? r.D_APEMATERNO)].filter(Boolean).join(' ');
+  let reason = 'UNKNOWN';
+  if (typeof dni !== 'string') reason = 'DNI_NOT_STRING';
+  else if (dni !== requestedDni) reason = 'DNI_MISMATCH';
+  else if (!names) reason = 'NAMES_MISSING';
+  else if (!surnames) reason = 'SURNAMES_MISSING';
+  else if (names.length > NAME_MAX || surnames.length > SURNAME_MAX) reason = 'NAME_TOO_LONG';
+  else if (!isValidDate(date)) reason = 'BIRTH_DATE_FORMAT';
+  return {
+    reason,
+    keys: Object.keys(r).slice(0, 30),
+    types: Object.fromEntries(Object.entries(r).slice(0, 30).map(([key, value]) => [key, shape(value)])),
+    dniLength: typeof dni === 'string' || typeof dni === 'number' ? String(dni).length : null,
+    birthDatePattern: mask(date),
+  };
+}
+
 function httpError(status) {
   if (status === 429) {
     return new ScrallError('SCRALL_RATE_LIMITED', 'Scrall alcanzó su límite de consultas. Puedes continuar la venta y reintentar más tarde.', 'SCRALL_PROVIDER_RATE_LIMIT');
@@ -197,6 +227,8 @@ export async function lookupScrall(dni, {
   if (customer) return customer;
   
   if (payload?.message === 'found data') {
+    // Sin valores: solo motivo, nombres de campo, tipos y patrón de la fecha.
+    console.warn(JSON.stringify({ level: 'warn', area: 'scrall', event: 'response_rejected', ...describeScrallRejection(payload, dni) }));
     throw new ScrallError(
       'SCRALL_INCOMPLETE',
       'Scrall devolvió datos incompletos o de otro DNI. No se registró al cliente; puedes continuar la venta.'

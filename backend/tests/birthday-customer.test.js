@@ -4,7 +4,7 @@ import {
   BirthdayService, customerNamesFrom, isBirthday, localDateInLima, normalizeDate,
 } from '../src/services/birthday.service.js';
 import {
-  classifyScrallError, createRateLimiter, lookupScrall, parseScrallCustomer, ScrallError,
+  classifyScrallError, createRateLimiter, describeScrallRejection, lookupScrall, parseScrallCustomer, ScrallError,
 } from '../src/services/scrall.service.js';
 
 const NOW = () => new Date('2026-12-13T17:00:00Z'); // 2026-12-13 12:00 en Lima
@@ -412,4 +412,16 @@ test('Scrall: contrato oficial y nombres D_* heredados; nunca escribe datos en l
     Object.assign(console, original);
   }
   assert.equal(logs.length, 0, 'el parser no debe registrar datos personales');
+});
+
+test('Scrall: el diagnóstico de rechazo no contiene valores personales', () => {
+  const payload = { message: 'found data', result: { nuDni: '12345678', preNombres: 'JUANA XIMENA', apePaterno: 'QUISPE', apeMaterno: 'MAMANI', feNacimiento: '15/05/1990' } };
+  const info = describeScrallRejection(payload, '12345678');
+  assert.equal(info.reason, 'BIRTH_DATE_FORMAT');
+  assert.equal(info.birthDatePattern, '99/99/9999');
+  assert.deepEqual(info.keys, ['nuDni', 'preNombres', 'apePaterno', 'apeMaterno', 'feNacimiento']);
+  const text = JSON.stringify(info);
+  for (const value of ['12345678', 'JUANA', 'QUISPE', 'MAMANI', '1990']) assert.ok(!text.includes(value), `no debe incluir ${value}`);
+  assert.equal(describeScrallRejection({ message: 'found data', result: { ...payload.result, nuDni: '87654321', feNacimiento: '1990-05-15' } }, '12345678').reason, 'DNI_MISMATCH');
+  assert.equal(describeScrallRejection({ message: 'found data', result: { ...payload.result, nuDni: 12345678 } }, '12345678').reason, 'DNI_NOT_STRING');
 });
