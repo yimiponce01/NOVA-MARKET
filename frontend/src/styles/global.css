@@ -360,6 +360,13 @@
 .report-card > span { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 11px; color: var(--green-600); background: var(--green-100); }
 .report-card h3 { color: var(--green-900); font-size: 14px; }
 .report-card p { color: var(--muted); font-size: 10px; min-height: 34px; }
+/* Caja: selección de caja libre. */
+.register-picker { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.register-picker button { display: grid; gap: 2px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.register-picker button strong { color: var(--green-900); font-size: 12px; }
+.register-picker button small { color: var(--muted); font-size: 10px; }
+.register-picker button.active { border-color: var(--green-600); background: var(--green-100); }
+.register-picker button:disabled { opacity: .55; cursor: not-allowed; }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .settings-grid > .panel { padding-bottom: 18px; }
 .settings-grid > .panel > .form-grid { padding: 17px; }

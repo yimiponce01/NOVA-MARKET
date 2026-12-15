@@ -85,6 +85,11 @@ before(async () => {
   database.setPool(pool);
   ({ seedDatabase, seedLoginDemoUser } = await import('../src/services/seed.service.js'));
   await seedDatabase(pool, { adminPassword: 'NovaTest123!', demoPassword, nodeEnv: 'test' });
+  // 015: pg-mem no ejecuta bloques DO; aquí se toma el índice de un turno por cajero. El alta de
+  // CAJA-02 se hace en la prueba de cajas (con una segunda caja desde el inicio, pg-mem no resuelve
+  // algunos JOIN del historial). PostgreSQL valida la migración completa.
+  const cashMigration = await fs.readFile(new URL('../database/migrations/015_concurrent_cash_registers.sql', import.meta.url), 'utf8');
+  await pool.query(cashMigration.slice(cashMigration.indexOf('CREATE UNIQUE INDEX'), cashMigration.indexOf('-- CAJA-01')).replaceAll('public.', ''));
   // Desde 014 solo existen ADMINISTRADOR y CAJERO: las cuentas registradas reciben CAJERO.
   const workerRole = await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'");
   const cashierRole = await pool.query("SELECT id_rol FROM rol WHERE nombre='CAJERO'");
@@ -1697,4 +1702,73 @@ test('H5 historial de reportes: solo administrador, filtros, paginación, orden 
     assert.equal((await request(app).get('/api/reportes/historial').set(auth(token))).status, 403);
   }
   assert.equal((await request(app).get('/api/reportes/historial')).status, 401);
+});
+
+test('cajas simultáneas: cajas distintas a la vez, una caja con un solo turno y un turno por cajero', async () => {
+  // Punto de partida limpio para esta prueba (base de pruebas en memoria).
+  await pool.query("UPDATE cierre_caja SET estado='CERRADA',fecha_cierre=NOW() WHERE estado='ABIERTA'");
+  const cashMigration = await fs.readFile(new URL('../database/migrations/015_concurrent_cash_registers.sql', import.meta.url), 'utf8');
+  await pool.query(cashMigration.slice(cashMigration.indexOf('INSERT INTO public.caja')).replaceAll('public.', ''));
+  const caja01 = (await pool.query("SELECT id_caja FROM caja WHERE codigo='CAJA-01'")).rows[0].id_caja;
+  const caja02 = (await pool.query("SELECT id_caja FROM caja WHERE codigo='CAJA-02'")).rows[0].id_caja;
+  const [cajeroA, cajeroB, cajeroC] = [tokens.secondCashier, tokens.worker, tokens.warehouse];
+
+  const list = await request(app).get('/api/caja/cajas').set(auth(cajeroA));
+  assert.equal(list.status, 200);
+  const mainRegisters = (rows) => rows.filter((row) => ['CAJA-01', 'CAJA-02'].includes(row.code));
+  assert.deepEqual(mainRegisters(list.body.data).map((row) => [row.code, row.occupied]), [['CAJA-01', false], ['CAJA-02', false]]);
+  assert.ok(list.body.data.every((row) => !('cashier' in row)), 'no expone quién ocupa la caja');
+
+  const a = await request(app).post('/api/caja/apertura').set(auth(cajeroA)).send({ cashRegisterId: caja01, initialAmount: 100 });
+  const b = await request(app).post('/api/caja/apertura').set(auth(cajeroB)).send({ cashRegisterId: caja02, initialAmount: 50 });
+  assert.equal(a.status, 201); assert.equal(b.status, 201);
+  assert.equal(a.body.data.code, 'CAJA-01'); assert.equal(b.body.data.code, 'CAJA-02');
+  assert.equal(Number((await pool.query("SELECT COUNT(*) FROM cierre_caja WHERE estado='ABIERTA'")).rows[0].count), 2);
+
+  // Cada cajero ve su propio turno.
+  assert.equal((await request(app).get('/api/caja/estado').set(auth(cajeroA))).body.data.code, 'CAJA-01');
+  assert.equal((await request(app).get('/api/caja/estado').set(auth(cajeroB))).body.data.code, 'CAJA-02');
+  assert.equal((await request(app).get('/api/caja/estado').set(auth(cajeroC))).body.data, null);
+  const seenByA = (await request(app).get('/api/caja/cajas').set(auth(cajeroA))).body.data;
+  assert.deepEqual(mainRegisters(seenByA).map((row) => [row.code, row.occupied, row.mine]), [['CAJA-01', true, true], ['CAJA-02', true, false]]);
+
+  // Caja ocupada frente a "ya tienes turno".
+  const occupied = await request(app).post('/api/caja/apertura').set(auth(cajeroC)).send({ cashRegisterId: caja01, initialAmount: 10 });
+  assert.equal(occupied.status, 409); assert.equal(occupied.body.code, 'CASH_ALREADY_OPEN');
+  assert.match(occupied.body.message, /CAJA-01 está ocupada/);
+  const second = await request(app).post('/api/caja/apertura').set(auth(cajeroA)).send({ cashRegisterId: caja02, initialAmount: 10 });
+  assert.equal(second.status, 409); assert.equal(second.body.code, 'CASHIER_SHIFT_OPEN');
+  const missing = await request(app).post('/api/caja/apertura').set(auth(cajeroC)).send({ cashRegisterId: 999999, initialAmount: 10 });
+  assert.equal(missing.status, 404);
+
+  // Ventas de ambos cajeros quedan en su caja y su turno.
+  const sell = async (token, cashRegisterId) => {
+    const created = await request(app).post('/api/ventas').set(auth(token)).set('Idempotency-Key', saleKey()).send({ cashRegisterId });
+    assert.equal(created.status, 201);
+    return created.body.data.id;
+  };
+  const saleA = await sell(cajeroA, caja01);
+  const saleB = await sell(cajeroB, caja02);
+  const owners = (await pool.query('SELECT id_venta,id_caja FROM venta WHERE id_venta IN ($1,$2) ORDER BY id_venta', [saleA, saleB])).rows;
+  assert.deepEqual(owners.map((row) => Number(row.id_caja)), [caja01, caja02]);
+
+  // Cerrar CAJA-01 no cierra CAJA-02.
+  const closed = await request(app).post('/api/caja/cierre').set(auth(cajeroA)).send({ cashRegisterId: caja01, countedAmount: 100 });
+  assert.equal(closed.status, 200); assert.equal(closed.body.data.status, 'CERRADA');
+  assert.equal((await request(app).get('/api/caja/estado').set(auth(cajeroB))).body.data.code, 'CAJA-02');
+  // Ya libre, el cajero C puede abrir CAJA-01.
+  assert.equal((await request(app).post('/api/caja/apertura').set(auth(cajeroC)).send({ cashRegisterId: caja01, initialAmount: 10 })).status, 201);
+
+  // Dos aperturas simultáneas de la misma caja: solo una queda abierta.
+  await request(app).post('/api/caja/cierre').set(auth(cajeroC)).send({ cashRegisterId: caja01, countedAmount: 10 });
+  const race = await Promise.all([cajeroA, cajeroC].map((token) =>
+    request(app).post('/api/caja/apertura').set(auth(token)).send({ cashRegisterId: caja01, initialAmount: 5 })));
+  assert.deepEqual(race.map((response) => response.status).sort(), [201, 409]);
+  assert.equal(Number((await pool.query("SELECT COUNT(*) FROM cierre_caja WHERE estado='ABIERTA' AND id_caja=$1", [caja01])).rows[0].count), 1);
+
+  // El índice único respalda la regla aunque se salte el servicio.
+  const open01 = (await pool.query("SELECT id_usuario FROM cierre_caja WHERE estado='ABIERTA' AND id_caja=$1", [caja01])).rows[0].id_usuario;
+  await assert.rejects(pool.query('INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial) VALUES ($1,$2,0)', [caja02, open01]));
+  await assert.rejects(pool.query('INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial) VALUES ($1,$2,0)', [caja01, (await pool.query("SELECT id_usuario FROM usuario WHERE usuario='admin'")).rows[0].id_usuario]));
+  await pool.query("UPDATE cierre_caja SET estado='CERRADA',fecha_cierre=NOW() WHERE estado='ABIERTA'");
 });

@@ -11,16 +11,42 @@ export async function getCashState(userId) {
   return result.rows[0] || null;
 }
 
+// Cajas operativas y si están ocupadas. Un cajero ve cuál es su propia caja abierta,
+// pero no quién ocupa las demás.
+export async function listCashRegisters(userId) {
+  const result = await query(`SELECT c.id_caja AS id,c.codigo AS code,c.descripcion AS description,
+    (cc.id_cierre IS NOT NULL) AS occupied,COALESCE(cc.id_usuario=$1,false) AS mine
+    FROM caja c LEFT JOIN cierre_caja cc ON cc.id_caja=c.id_caja AND cc.estado='ABIERTA'
+    WHERE c.estado<>'INACTIVA' ORDER BY c.codigo`, [userId]);
+  return result.rows;
+}
+
 export async function openCash(input, actor) {
-  return transaction(async (db) => {
-    const existing = await db.query(`SELECT 1 FROM cierre_caja WHERE id_caja=$1 AND estado='ABIERTA' FOR UPDATE`, [input.cashRegisterId]);
-    if (existing.rowCount) throw new AppError('La caja ya tiene un turno abierto.', 409, 'CASH_ALREADY_OPEN');
-    const result = await db.query(`INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial)
-      VALUES ($1,$2,$3) RETURNING id_cierre AS "shiftId",fecha_apertura AS "openedAt",
-      monto_inicial AS "initialAmount",estado AS status`, [input.cashRegisterId, actor.userId, input.initialAmount]);
-    await audit(db, { ...actor, action: 'APERTURA_CAJA', description: `Apertura de caja ${input.cashRegisterId} con S/ ${input.initialAmount}` });
-    return result.rows[0];
-  });
+  try {
+    return await transaction(async (db) => {
+      // Bloquea la caja: dos aperturas simultáneas de la misma caja se atienden de una en una.
+      const register = await db.query(`SELECT codigo,estado FROM caja WHERE id_caja=$1 FOR UPDATE`, [input.cashRegisterId]);
+      if (!register.rowCount) throw new AppError('La caja no existe.', 404, 'CASH_REGISTER_NOT_FOUND');
+      if (register.rows[0].estado === 'INACTIVA') throw new AppError(`La caja ${register.rows[0].codigo} no está operativa.`, 409, 'CASH_REGISTER_INACTIVE');
+      const own = await db.query(`SELECT c.codigo FROM cierre_caja cc JOIN caja c ON c.id_caja=cc.id_caja
+        WHERE cc.id_usuario=$1 AND cc.estado='ABIERTA'`, [actor.userId]);
+      if (own.rowCount) throw new AppError(`Ya tienes un turno abierto en la caja ${own.rows[0].codigo}. Ciérralo antes de abrir otra.`, 409, 'CASHIER_SHIFT_OPEN');
+      const existing = await db.query(`SELECT 1 FROM cierre_caja WHERE id_caja=$1 AND estado='ABIERTA'`, [input.cashRegisterId]);
+      if (existing.rowCount) throw new AppError(`La caja ${register.rows[0].codigo} está ocupada por otro turno abierto.`, 409, 'CASH_ALREADY_OPEN');
+      const result = await db.query(`INSERT INTO cierre_caja(id_caja,id_usuario,monto_inicial)
+        VALUES ($1,$2,$3) RETURNING id_cierre AS "shiftId",fecha_apertura AS "openedAt",
+        monto_inicial AS "initialAmount",estado AS status`, [input.cashRegisterId, actor.userId, input.initialAmount]);
+      await audit(db, { ...actor, action: 'APERTURA_CAJA', description: `Apertura de caja ${register.rows[0].codigo} con S/ ${input.initialAmount}` });
+      return { ...result.rows[0], cashRegisterId: input.cashRegisterId, code: register.rows[0].codigo };
+    });
+  } catch (error) {
+    // Respaldo de los índices únicos (uq_turno_abierto y uq_turno_abierto_usuario) ante una
+    // carrera que el bloqueo no cubra: se identifica cuál de las dos reglas se incumplió.
+    if (error?.code !== '23505') throw error;
+    const own = await query(`SELECT 1 FROM cierre_caja WHERE id_usuario=$1 AND estado='ABIERTA'`, [actor.userId]);
+    if (own.rowCount) throw new AppError('Ya tienes un turno abierto. Ciérralo antes de abrir otra caja.', 409, 'CASHIER_SHIFT_OPEN');
+    throw new AppError('La caja está ocupada por otro turno abierto.', 409, 'CASH_ALREADY_OPEN');
+  }
 }
 
 export async function getShiftSummary(shiftId, db = { query }) {

@@ -12,5 +12,6 @@
   "011_customer_loyalty_index.sql": "f18285a442e4f42ba7bd3fba72010c480c18d257245b303cf3c424e8e0cfb271",
   "012_customer_loyalty_milestones.sql": "ba04f6ed6709dd2667a7406d9009b55512cbf1c1c20ef79c47f59aa8954591d6",
   "013_traceability_refunds_sku.sql": "380f42266bfd8a319dbf47d57df67e769689a6c2735286525cca03be871cdc16",
-  "014_two_roles_cashier_signup.sql": "d5aa38fcabe710aadbd4e490bc3c2c224b95acd3defc9feaa52e7cb1ec3b7c32"
+  "014_two_roles_cashier_signup.sql": "d5aa38fcabe710aadbd4e490bc3c2c224b95acd3defc9feaa52e7cb1ec3b7c32",
+  "015_concurrent_cash_registers.sql": "2d1d4ae110bbe8d73f957f91cb8c3f05bd5cf00ebf65c36bd26b28a9515c9345"
 }

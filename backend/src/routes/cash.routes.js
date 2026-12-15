@@ -13,6 +13,8 @@ const closeSchema = z.object({ cashRegisterId: z.coerce.number().int().positive(
 router.use(authenticate);
 router.get('/estado', authorize('CAJERO', 'ADMINISTRADOR'), asyncHandler(async (req, res) =>
   ok(res, await service.getCashState(req.user.sub), 'Estado de caja consultado.')));
+router.get('/cajas', authorize('CAJERO', 'ADMINISTRADOR'), asyncHandler(async (req, res) =>
+  ok(res, await service.listCashRegisters(req.user.sub), 'Cajas consultadas.')));
 router.post('/apertura', authorize('CAJERO'), validate(openSchema), asyncHandler(async (req, res) =>
   ok(res, await service.openCash(req.body, { userId: req.user.sub, ip: req.ip }), 'Caja abierta.', 201)));
 router.post('/cierre', authorize('CAJERO'), validate(closeSchema), asyncHandler(async (req, res) =>
