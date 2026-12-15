@@ -2,6 +2,23 @@
 
 Sistema local para la gestión de minimarket con frontend React/Vite, API Express y PostgreSQL. Conserva la arquitectura y las relaciones descritas en `docs/ARQUITECTURA.md` y `docs/MODELO-Y-DECISIONES.md`.
 
+## Acceso a la demostración – NOVA MARKET
+
+Se invita al ingeniero a ingresar a la versión desplegada de **NOVA MARKET** para explorar y evaluar las funcionalidades del sistema.
+
+**Aplicación web:** https://nova-market-sigma.vercel.app
+
+### Credenciales de demostración
+
+| Tipo de acceso | Correo electrónico | Contraseña | Rol |
+|:---|:---|:---|:---|
+| Administrador | `yanac.admin@nova.test` | `yanac1234567` | ADMINISTRADOR |
+| Cajero | `yanac.cajero@nova.test` | `yanac1234567` | CAJERO |
+
+
+**Proyecto:** NOVA MARKET  
+**Entorno:** Producción – Vercel / Render / Supabase
+
 ## Arquitectura de doble servicio
 
 NOVA MARKET usa dos servicios a la vez; ninguno sustituye al otro:
