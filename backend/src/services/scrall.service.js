@@ -99,15 +99,16 @@ export function parseScrallCustomer(payload, requestedDni) {
   if (!payload || payload.message !== 'found data' || !payload.result || typeof payload.result !== 'object') {
     return null;
   }
-  // Contrato oficial (https://scrall.net/apis/reniec_basico): nuDni, preNombres,
-  // apePaterno, apeMaterno y feNacimiento (AAAA-MM-DD). Se aceptan también los
-  // nombres D_* de una versión anterior del código. No se registra ningún dato.
+  // Respuesta REAL observada en producción (15/12/2026, registro sin valores):
+  // D_DIGITOVERIFICACION (number), D_NUDNI, D_PRENOMBRES, D_APEPATERNO, D_APEMATERNO
+  // y D_FENACIMIENTO en formato DD/MM/AAAA. La documentación pública describe en
+  // cambio nuDni, preNombres... y AAAA-MM-DD; se aceptan ambas formas.
   const r = payload.result;
   const nuDni = r.nuDni ?? r.D_NUDNI;
   const preNombres = r.preNombres ?? r.D_PRENOMBRES;
   const apePaterno = r.apePaterno ?? r.D_APEPATERNO;
   const apeMaterno = r.apeMaterno ?? r.D_APEMATERNO;
-  const feNacimiento = r.feNacimiento ?? r.D_FENACIMIENTO;
+  const feNacimiento = normalizeScrallDate(r.feNacimiento ?? r.D_FENACIMIENTO);
 
   const nombres = cleanText(preNombres);
   const apellidoPaterno = cleanText(apePaterno);
@@ -145,7 +146,8 @@ export function describeScrallRejection(payload, requestedDni) {
   const mask = (value) => (typeof value === 'string' ? value.replace(/\d/g, '9').replace(/[^\d9\s\-/.:T]/gi, 'A').slice(0, 30) : null);
   if (!r) return { reason: 'NO_RESULT_OBJECT', resultType: shape(payload?.result) };
   const dni = r.nuDni ?? r.D_NUDNI;
-  const date = r.feNacimiento ?? r.D_FENACIMIENTO;
+  const rawDate = r.feNacimiento ?? r.D_FENACIMIENTO;
+  const date = normalizeScrallDate(rawDate);
   const names = cleanText(r.preNombres ?? r.D_PRENOMBRES);
   const surnames = [cleanText(r.apePaterno ?? r.D_APEPATERNO), cleanText(r.apeMaterno ?? r.D_APEMATERNO)].filter(Boolean).join(' ');
   let reason = 'UNKNOWN';
@@ -160,7 +162,7 @@ export function describeScrallRejection(payload, requestedDni) {
     keys: Object.keys(r).slice(0, 30),
     types: Object.fromEntries(Object.entries(r).slice(0, 30).map(([key, value]) => [key, shape(value)])),
     dniLength: typeof dni === 'string' || typeof dni === 'number' ? String(dni).length : null,
-    birthDatePattern: mask(date),
+    birthDatePattern: mask(rawDate),
   };
 }
 
@@ -237,6 +239,14 @@ export async function lookupScrall(dni, {
 
   // Errores de negocio de Scrall con HTTP 200 (sin créditos, clave desactivada, etc.).
   throw new ScrallError('SCRALL_UNAVAILABLE', 'Scrall no devolvió datos utilizables. Puedes continuar la venta sin registrar al cliente.');
+}
+
+/** DD/MM/AAAA (RENIEC) o AAAA-MM-DD a AAAA-MM-DD; cualquier otro valor queda igual y no valida. */
+export function normalizeScrallDate(value) {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  const dmy = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
+  return dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : trimmed;
 }
 
 function isValidDate(value) {

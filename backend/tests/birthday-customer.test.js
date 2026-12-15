@@ -4,7 +4,7 @@ import {
   BirthdayService, customerNamesFrom, isBirthday, localDateInLima, normalizeDate,
 } from '../src/services/birthday.service.js';
 import {
-  classifyScrallError, createRateLimiter, describeScrallRejection, lookupScrall, parseScrallCustomer, ScrallError,
+  classifyScrallError, createRateLimiter, describeScrallRejection, lookupScrall, normalizeScrallDate, parseScrallCustomer, ScrallError,
 } from '../src/services/scrall.service.js';
 
 const NOW = () => new Date('2026-12-13T17:00:00Z'); // 2026-12-13 12:00 en Lima
@@ -415,7 +415,7 @@ test('Scrall: contrato oficial y nombres D_* heredados; nunca escribe datos en l
 });
 
 test('Scrall: el diagnóstico de rechazo no contiene valores personales', () => {
-  const payload = { message: 'found data', result: { nuDni: '12345678', preNombres: 'JUANA XIMENA', apePaterno: 'QUISPE', apeMaterno: 'MAMANI', feNacimiento: '15/05/1990' } };
+  const payload = { message: 'found data', result: { nuDni: '12345678', preNombres: 'JUANA XIMENA', apePaterno: 'QUISPE', apeMaterno: 'MAMANI', feNacimiento: '31/02/1990' } };
   const info = describeScrallRejection(payload, '12345678');
   assert.equal(info.reason, 'BIRTH_DATE_FORMAT');
   assert.equal(info.birthDatePattern, '99/99/9999');
@@ -424,4 +424,26 @@ test('Scrall: el diagnóstico de rechazo no contiene valores personales', () => 
   for (const value of ['12345678', 'JUANA', 'QUISPE', 'MAMANI', '1990']) assert.ok(!text.includes(value), `no debe incluir ${value}`);
   assert.equal(describeScrallRejection({ message: 'found data', result: { ...payload.result, nuDni: '87654321', feNacimiento: '1990-05-15' } }, '12345678').reason, 'DNI_MISMATCH');
   assert.equal(describeScrallRejection({ message: 'found data', result: { ...payload.result, nuDni: 12345678 } }, '12345678').reason, 'DNI_NOT_STRING');
+});
+
+// Forma exacta observada en producción el 15/12/2026 (registro sin valores):
+// claves D_*, D_DIGITOVERIFICACION numérico y D_FENACIMIENTO en DD/MM/AAAA.
+const realScrall = (dni, fecha = '15/05/1990', extra = {}) => ({ message: 'found data', result: {
+  D_DIGITOVERIFICACION: 5, D_NUDNI: dni, D_APEPATERNO: 'GARCIA', D_APEMATERNO: 'LOPEZ', D_PRENOMBRES: 'JUAN CARLOS', D_FENACIMIENTO: fecha, ...extra } });
+
+test('Scrall real: claves D_* y fecha DD/MM/AAAA se aceptan y la fecha se guarda como AAAA-MM-DD', async () => {
+  const customer = await lookupScrall('12345678', scrallOptions(async () => json(realScrall('12345678'))));
+  assert.deepEqual([customer.dni, customer.name, customer.birthDate], ['12345678', 'JUAN CARLOS GARCIA LOPEZ', '1990-05-15']);
+  assert.equal(parseScrallCustomer(realScrall('12345678', '29/02/2000'), '12345678').birthDate, '2000-02-29');
+});
+
+test('Scrall real: se mantienen las validaciones de identidad y de fecha', async () => {
+  assert.equal(parseScrallCustomer(realScrall('87654321'), '12345678'), null, 'DNI de otra persona');
+  assert.equal(parseScrallCustomer(realScrall('12345678', '31/02/1990'), '12345678'), null, 'fecha imposible');
+  assert.equal(parseScrallCustomer(realScrall('12345678', '05/15/1990'), '12345678'), null, 'mes 15');
+  assert.equal(parseScrallCustomer(realScrall('12345678', '15-05-1990'), '12345678'), null, 'formato desconocido');
+  assert.equal(parseScrallCustomer(realScrall('12345678', '15/05/1990', { D_PRENOMBRES: '' }), '12345678'), null, 'sin nombres');
+  await assert.rejects(lookupScrall('12345678', scrallOptions(async () => json(realScrall('87654321')))), { code: 'SCRALL_INCOMPLETE' });
+  assert.equal(normalizeScrallDate(' 01/12/2000 '), '2000-12-01');
+  assert.equal(normalizeScrallDate('2000-12-01'), '2000-12-01');
 });
