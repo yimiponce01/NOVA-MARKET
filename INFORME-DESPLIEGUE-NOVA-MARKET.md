@@ -2,7 +2,9 @@
 
 Fecha: 14 de diciembre de 2026
 
-**Estado:** el frontend está publicado en https://nova-market-sigma.vercel.app. **El sistema completo todavía no funciona desde Internet**, porque el backend no está desplegado y Supabase remoto no está migrado.
+> **Actualización (14/12/2026, noche):** este informe describe la primera publicación del frontend. Después se migró Supabase remoto (001–015), se desplegó el backend en Render (https://nova-market-api-dnb9.onrender.com) y se configuró `VITE_API_URL` en Vercel. El estado vigente está en `docs/DEPLOYMENT-PRODUCTION.md`.
+
+**Estado en el momento de este informe:** el frontend estaba publicado en https://nova-market-sigma.vercel.app; el backend aún no estaba desplegado y Supabase remoto no estaba migrado.
 
 ## 1. Publicación en GitHub
 | Rama | Antes | Después | Método |

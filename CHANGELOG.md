@@ -1,5 +1,12 @@
 # Changelog
 
+## Cajas simultáneas, reportes paginados y correcciones de datos
+
+- Migración 015: varias cajas abiertas a la vez, con un solo turno por caja y por cajero; nueva caja CAJA-02. El cajero elige una caja libre (antes se abría siempre la caja 1).
+- Reportes: los cuatro empiezan contraídos y solo uno puede estar abierto; paginación en el backend de 5, 10 o 30 registros con totales del conjunto filtrado. La exportación sigue incluyendo todos los registros.
+- Quitada la flecha del perfil, que no tenía menú.
+- Datos de producción corregidos (sin migración): nombre de Christian Domínguez Alvarado, alta de la cliente Keiko que solo existía en local, y cinco textos de productos guardados con una mala conversión de caracteres (por ejemplo, «Azúcar rubia 1 kg»).
+
 ## Dos roles: ADMINISTRADOR y CAJERO
 
 - Migración 014: los perfiles con otros roles pasan a CAJERO y se eliminan ASISTENTE_ADMINISTRATIVO, LOGISTICA_ALMACEN, ENCARGADO_INVENTARIO y TRABAJADOR. Una restricción impide crear otros roles.
